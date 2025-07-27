@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<script>
+    if(typeof lockdown === 'function') {
+        lockdown({ noTameDate: true, noTameMath: true});
+    }
+</script>
+<html>
+<head>
+    <title>Jogo de Xadrez em JavaScript</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <h1>Jogo de Xadrez em JavaScript</h1>
+    <div class="game-container">
+        <div class="chessboard-container">
+            <table class="chessboard">
+             <tr>
+                <td class="white" onclick="makeMove(0, 0)"></td>
+                <td class="black" onclick="makeMove(0, 1)"></td>
+             <!-- Mais colunas aqui -->
+             </tr>
+             <!-- Mais linhas aqui -->
+            </table>
+            <button id="cancelButton">Cancelar Movimento</button>
+        </div>
+
+        <div id="message-board">
+            <h2>Situação do Jogo</h2>
+            <div id="game-messages">Jogo Iniciado. Brancas começam</div>
+        </div>
+    </div>    
+
+    <!-- Modal de promoção (inicialmente oculto)-->
+     <div id="promotion-modal" class="modal">
+        <div class="modal-content">
+            <h2>Promoção de Peão!</h2>
+            <p>Escolha uma peça para a promoção:</p>
+            <div class="promotion-options">
+                <div class="promotion-option" data-piece="Q">♕</div>
+                <div class="promotion-option" data-piece="R">♖</div>
+                <div class="promotion-option" data-piece="B">♗</div>
+                <div class="promotion-option" data-piece="N">♘</div>
+            </div>
+        </div>
+     </div>
+   
+    <script src = peoes.js></script> 
+    <script src = torres.js></script>
+    <script src = cavalos.js></script>
+    <script src = bispos.js></script>
+    <script src = rainha.js></script>
+    <script src = rei.js></script>
+    <script src = main.js></script>
+    
+    
+    
+    
+    
+    
+     
+    
+</body>
+</html>
+
+
+
