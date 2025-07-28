@@ -269,13 +269,23 @@ function makeMove(row, col) {
             return; // Pausar o fluxo até a escolha da promoção
         }
             // Alternar turno
-            currentTurn = currentTurn === 'white' ? 'black' : 'white';
+           /* currentTurn = currentTurn === 'white' ? 'black' : 'white';
 
             // Atualiza a mensagem para o próximo turno
             updateGameMessage(`Turno das ${currentTurn === 'white' ? 'Brancas' : 'Pretas'}`);
 
             // Verifica se o movimento colocou o oponente em xeque
-            const inCheck = announceCheck();
+            const inCheck = announceCheck();*/
+
+         // Alterna o turno para a IA
+            currentTurn = 'black';
+            updateGameMessage("IA (Pretas) está pensando...");
+            announceCheck(); // Anuncia se o rei preto está em xeque
+
+            
+            // Usamos um setTimeout para que a jogada não seja instantânea,
+            // dando uma melhor experiência ao usuário.
+            setTimeout(makeComputerMove, 500); // A IA vai "pensar" por 500ms
 
             // Verificar xeque-mate no oponente
             if (isCheckmate(currentTurn)) {

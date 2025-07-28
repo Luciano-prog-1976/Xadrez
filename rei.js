@@ -1,36 +1,25 @@
+// Dentro de rei.js
+
 function isLegalKingMove(piece, fromRow, fromCol, toRow, toCol) {
-    // O rei se move uma casa em qualquer direção (horizontal, vertical ou diagonal)
     const rowDiff = Math.abs(toRow - fromRow);
     const colDiff = Math.abs(toCol - fromCol);
 
-    // Verifica se o movimento é válido (uma casa em qualquer direção)
+    // 1. Verifica se o movimento é de uma casa em qualquer direção
     if (rowDiff <= 1 && colDiff <= 1) {
-        const pieceAtDestination = board[toRow][toCol];
-
-        // Verifica se a posição de destino não tem peça própria
-        if (pieceAtDestination === undefined || adversario(piece, pieceAtDestination)) {
-            // Simula o movimento para verificar se o rei ficaria em xeque
-            const originalPiece = board[toRow][toCol];
-            board[toRow][toCol] = piece;
-            board[fromRow][fromCol] = undefined;
-            
-            // Verifica se o rei estaria em xeque na nova posição
-            const wouldBeInCheck = isKingUnderAttack(toRow, toCol, piece);
-            
-            // Desfaz o movimento
-            board[fromRow][fromCol] = piece;
-            board[toRow][toCol] = originalPiece;
-            
-            // Retorna true apenas se o rei não ficaria em xeque
-            return !wouldBeInCheck;
-        }
+        const destinationPiece = board[toRow][toCol];
+        // O rei pode se mover para uma casa vazia ou capturar um adversário.
+        // A checagem de segurança (se a casa de destino está sob ataque)
+        // será feita pela função isMoveSafe.
+        return destinationPiece === undefined || adversario(piece, destinationPiece);
     }
 
-    // Verifica se o movimento é um roque: o rei se move 2 casas na mesma linha
+    // 2. Verifica se é um movimento de roque (duas casas)
     if (rowDiff === 0 && colDiff === 2) {
+        // A lógica detalhada do roque é tratada na função separada.
         return isLegalCastleMove(piece, fromRow, fromCol, toRow, toCol);
     }
 
+    // Se não for nenhum dos acima, o movimento é ilegal
     return false;
 }
 

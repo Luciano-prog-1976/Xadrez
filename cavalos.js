@@ -1,15 +1,31 @@
 function isLegalKnightMove(piece, fromRow, fromCol, toRow, toCol) {
-    // Verifica se a peça é um cavalo (caso sensível)
-    if (piece.toUpperCase() !== 'N') {
-        return false;  // Se não for cavalo, retorna falso
-    }
-
-    // Verifica se o movimento é em um padrão de "L"
     const rowDiff = Math.abs(toRow - fromRow);
     const colDiff = Math.abs(toCol - fromCol);
 
-    // O cavalo move em "L": 2 casas em uma direção e 1 casa na outra
-    return (rowDiff === 2 && colDiff === 1) || (rowDiff === 1 && colDiff === 2);
+    // 1. Primeiro, verifica se o movimento tem o formato de "L"
+    const isLShape = (rowDiff === 2 && colDiff === 1) || (rowDiff === 1 && colDiff === 2);
+
+    if (!isLShape) {
+        return false; // Se não for um movimento em L, já é inválido.
+    }
+
+    // 2. Agora, verifica o que há na casa de destino
+    const destinationPiece = board[toRow][toCol];
+
+    // O movimento é válido se a casa de destino estiver vazia (undefined)...
+    if (destinationPiece === undefined) {
+        return true;
+    }
+
+    // ...ou se contiver uma peça adversária.
+    // Usamos a função 'adversario' que você já tem!
+    if (adversario(piece, destinationPiece)) {
+        return true;
+    }
+
+    // 3. Se nenhuma das condições acima for verdadeira, significa que a
+    // casa de destino tem uma peça amiga, então o movimento é ILEGAL.
+    return false;
 }
 
 function isAttackedByKnight(kingRow, kingCol) {
