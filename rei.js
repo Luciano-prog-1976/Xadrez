@@ -230,189 +230,36 @@ function isAttackedByKing(kingRow, kingCol) {
     return false;
 }
 
-function canBlockAttack(color, kingRow, kingCol) {
-    // Esta função verifica se alguma peça pode bloquear o ataque ao rei
-    // Por simplicidade, vamos focar nos ataques diretos (não cavalos)
-    
-    const kingPiece = board[kingRow][kingCol];
-    const attackingPieces = [];
-    
-    // Encontra todas as peças que estão atacando o rei
-    // Verifica ataques horizontais e verticais
-    const directionsRH = [[-1, 0], [1, 0], [0, -1], [0, 1]];
-    for (let direction of directionsRH) {
-        let r = kingRow + direction[0];
-        let c = kingCol + direction[1];
-        const path = [];
-        
-        while (r >= 0 && r < 8 && c >= 0 && c < 8) {
-            const attacker = board[r][c];
-            if (attacker !== undefined) {
-                if (isEnemy(kingPiece, attacker) && 
-                    (attacker.toLowerCase() === 'r' || attacker.toLowerCase() === 'q')) {
-                    attackingPieces.push({ row: r, col: c, path: [...path] });
-                }
-                break;
-            }
-            path.push({ row: r, col: c });
-            r += direction[0];
-            c += direction[1];
-        }
-    }
-    
-    // Verifica ataques diagonais
-    const directionsDiag = [[-1, -1], [-1, 1], [1, -1], [1, 1]];
-    for (let direction of directionsDiag) {
-        let r = kingRow + direction[0];
-        let c = kingCol + direction[1];
-        const path = [];
-        
-        while (r >= 0 && r < 8 && c >= 0 && c < 8) {
-            const attacker = board[r][c];
-            if (attacker !== undefined) {
-                if (isEnemy(kingPiece, attacker) && 
-                    (attacker.toLowerCase() === 'b' || attacker.toLowerCase() === 'q')) {
-                    attackingPieces.push({ row: r, col: c, path: [...path] });
-                }
-                break;
-            }
-            path.push({ row: r, col: c });
-            r += direction[0];
-            c += direction[1];
-        }
-    }
-    
-    // Se há mais de um atacante, não pode bloquear
-    if (attackingPieces.length > 1) return false;
-    if (attackingPieces.length === 0) return false;
-    
-    const attacker = attackingPieces[0];
-    
-    // Tenta bloquear ou capturar
-    for (let fromRow = 0; fromRow < 8; fromRow++) {
-        for (let fromCol = 0; fromCol < 8; fromCol++) {
-            const piece = board[fromRow][fromCol];
-            if (piece && isFriendly(piece, color) && piece.toLowerCase() !== 'k') {
-                
-                // Tenta capturar o atacante
-                if (isLegalMove(piece, fromRow, fromCol, attacker.row, attacker.col, true)) {
-                    // Simula o movimento
-                    const originalPiece = board[attacker.row][attacker.col];
-                    board[attacker.row][attacker.col] = piece;
-                    board[fromRow][fromCol] = undefined;
-                    
-                    const stillInCheck = isKingUnderAttack(kingRow, kingCol, kingPiece);
-                    
-                    // Desfaz o movimento
-                    board[fromRow][fromCol] = piece;
-                    board[attacker.row][attacker.col] = originalPiece;
-                    
-                    if (!stillInCheck) return true;
-                }
-                
-                // Tenta bloquear o caminho
-                for (let pathPos of attacker.path) {
-                    if (isLegalMove(piece, fromRow, fromCol, pathPos.row, pathPos.col, false)) {
-                        // Simula o movimento
-                        board[pathPos.row][pathPos.col] = piece;
-                        board[fromRow][fromCol] = undefined;
-                        
-                        const stillInCheck = isKingUnderAttack(kingRow, kingCol, kingPiece);
-                        
-                        // Desfaz o movimento
-                        board[fromRow][fromCol] = piece;
-                        board[pathPos.row][pathPos.col] = undefined;
-                        
-                        if (!stillInCheck) return true;
-                    }
-                }
-            }
-        }
-    }
-    
-    return false;
-}
+
+// Dentro de rei.js
 
 function isCheckmate(color) {
-    console.log(`Verificando xeque-mate para: ${color}`);
+    const kingPos = findKing(color);
+    if (!kingPos) {
+        return false; // Não há rei, não há xeque-mate.
+    }
 
-    try {
-        // 1. Encontra o rei da cor
-        const kingPos = findKing(color);
-        if (!kingPos) {
-            console.error("Rei não encontrado para a cor:", color);
-            return false;
-        }
-
-        const { row: kingRow, col: kingCol } = kingPos;
-        const kingPiece = board[kingRow][kingCol];
-        console.log(`Rei ${color} encontrado em [${kingRow}, ${kingCol}]`);
-
-        // 2. Se o rei não está em xeque, não é mate
-        if (!isKingUnderAttack(kingRow, kingCol, kingPiece)) {
-            console.log(`Rei ${color} não está em xeque`);
-            return false;
-        }
-        console.log(`Rei ${color} está em xeque, verificando se há movimentos válidos...`);
-        
-        // 3. Verifica se o rei pode se mover para uma casa segura
-        const kingMoves = [
-            [-1, -1], [-1, 0], [-1, 1],
-            [0, -1],           [0, 1],
-            [1, -1],  [1, 0],  [1, 1]
-        ];
-
-        for (let move of kingMoves) {
-            const newRow = kingRow + move[0];
-            const newCol = kingCol + move[1];
-            
-            // Verifica se a nova posição está dentro do tabuleiro
-            if (newRow >= 0 && newRow < 8 && newCol >= 0 && newCol < 8) {
-                const destinationPiece = board[newRow][newCol];
-                
-                // Verifica se pode mover para esta posição (vazia ou com peça inimiga)
-                if (!destinationPiece || !isFriendly(destinationPiece, color)) {
-                    // Simula o movimento do rei
-                    const originalPiece = board[newRow][newCol];
-                    board[newRow][newCol] = kingPiece;
-                    board[kingRow][kingCol] = undefined;
-                    
-                    // Verifica se o rei ainda estaria em xeque
-                    const stillInCheck = isKingUnderAttack(newRow, newCol, kingPiece);
-                    
-                    // Desfaz o movimento
-                    board[kingRow][kingCol] = kingPiece;
-                    board[newRow][newCol] = originalPiece;
-                    
-                    // Se o rei não estaria em xeque, não é mate
-                    if (!stillInCheck) {
-                        console.log(`Rei pode escapar para [${newRow}, ${newCol}]`);
-                        return false;
-                    }
-                }
-            }
-        }
-
-        // 4. Verifica se alguma peça pode bloquear o ataque ou capturar o atacante
-        if (canBlockAttack(color, kingRow, kingCol)) {
-            console.log("Ataque pode ser bloqueado ou atacante capturado");
-            return false;
-        }
-
-        // 5. Nenhum movimento possível remove o xeque, então é xeque-mate
-        console.log(`Xeque-mate confirmado para ${color}`);
-
-        // Atualiza a mensagem de vitória
-        const winner = color === 'white' ? 'black' : 'white';
-        const winnerName = winner === 'white' ? 'Brancas' : 'Pretas';
-        updateGameMessage(`${winnerName} vencem por Xeque-mate!`, 'win');
-        
-        return true;
-        
-    } catch (error) {
-        console.error("Erro na verificação de xeque-mate:", error);
+    // 1. Para ser xeque-mate, o rei DEVE estar em xeque.
+    if (!isKingUnderAttack(kingPos.row, kingPos.col, board[kingPos.row][kingPos.col])) {
         return false;
     }
-    
+
+    // 2. Se existir PELO MENOS UM movimento legal para o jogador, NÃO é xeque-mate.
+    //    Usamos a mesma função que a IA usa para encontrar seus movimentos!
+    const allLegalMoves = generateAllLegalMoves(color, board);
+
+    if (allLegalMoves.length > 0) {
+        // O jogador tem pelo menos uma forma de sair do xeque (movendo o rei,
+        // bloqueando ou capturando), então não é mate.
+        return false;
+    }
+
+    // 3. Se o rei está em xeque E não há nenhum movimento legal, ENTÃO é xeque-mate.
+    const winner = color === 'white' ? 'black' : 'white';
+    const winnerName = winner === 'white' ? 'Brancas' : 'Pretas';
+    updateGameMessage(`${winnerName} vencem por Xeque-mate!`, 'win');
+    gameOver = true;
+
+    return true;
 }
 
