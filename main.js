@@ -17,6 +17,20 @@ let promotionSquare = null; // {row: número, col: número} ou null
 // Variável para captura en passant
 let enPassantTarget = null;
 
+// dificuldade da IA
+let aiDifficulty = 1; // Nível padrão é 1
+
+// Adicione este listener para atualizar a dificuldade
+document.addEventListener('DOMContentLoaded', () => {
+    const difficultyRadios = document.querySelectorAll('input[name="difficulty"]');
+    difficultyRadios.forEach(radio => {
+        radio.addEventListener('change', (event) => {
+            aiDifficulty = parseInt(event.target.value);
+            console.log("Nível da IA alterado para:", aiDifficulty);
+        });
+    });
+});
+
 // Para cancelar a jogada
 document.getElementById('cancelButton').addEventListener('click', deselectPiece);
 

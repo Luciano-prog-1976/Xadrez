@@ -182,3 +182,50 @@
     transform: scale(1.1);
 }
 
+/* Em style.css */
+
+/* Criei este container para alinhar o message-board e o seletor */
+.info-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 20px; /* Espaço entre a situação do jogo e o seletor */
+}
+
+#difficulty-selector {
+    width: 250px;
+    padding: 15px;
+    background-color: #f8f8f8;
+    border: 2px solid #333;
+    border-radius: 10px;
+    box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
+}
+
+#difficulty-selector h3 {
+    margin-top: 0;
+    color: #333;
+    border-bottom: 2px solid #333;
+    padding-bottom: 10px;
+    text-align: center;
+}
+
+.difficulty-option {
+    display: flex;
+    align-items: center;
+    margin: 10px 0;
+    font-size: 16px;
+}
+
+.difficulty-option input {
+    margin-right: 10px;
+    cursor: pointer;
+}
+
+.difficulty-option label {
+    cursor: pointer;
+}
+
+/* Estilo para opções desabilitadas */
+.difficulty-option input:disabled + label {
+    color: #999;
+    cursor: not-allowed;
+}

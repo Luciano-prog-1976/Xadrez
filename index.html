@@ -24,9 +24,29 @@
             <button id="cancelButton">Cancelar Movimento</button>
         </div>
 
-        <div id="message-board">
+        <div class = "info-panel"><div id="message-board">
             <h2>Situação do Jogo</h2>
             <div id="game-messages">Jogo Iniciado. Brancas começam</div>
+        </div>
+        <div id="difficulty-selector">
+            <h3>Nível da IA</h3>
+            <div class="difficulty-option">
+                <input type="radio" id="level1" name="difficulty" value="1" checked>
+                <label for="level1">1 (Aleatório)</label>
+            </div>
+            <div class="difficulty-option">
+                <input type="radio" id="level2" name="difficulty" value="2">
+                <label for="level2">2 (Gulosa)</label>
+            </div>
+            <div class="difficulty-option">
+                <input type="radio" id="level3" name="difficulty" value="3" disabled>
+                <label for="level3">3 (Minimax)</label>
+            </div>
+            <div class="difficulty-option">
+                <input type="radio" id="level4" name="difficulty" value="4" disabled>
+                <label for="level4">4 (Avançado)</label>
+            </div>
+        </div>
         </div>
     </div>    
 
