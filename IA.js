@@ -76,6 +76,7 @@ function makeComputerMove() {
     }
 
     let chosenMove;
+    const depth = 2; // Profundidade "pensada". Aumentar deixa a IA mais forte, mas lenta. Comece com 2.
 
     // Roteador de Dificuldade
     switch (aiDifficulty) {
@@ -88,8 +89,8 @@ function makeComputerMove() {
             chosenMove = findGreedyMove(allMoves, board);
             break;
         case 3:
-            console.log("IA Nível 3 (Minimax) ainda não implementado.");
-            chosenMove = findRandomMove(allMoves); // Por enquanto, joga aleatório
+            console.log(`IA Nível 3 (Minimax, profundidade ${depth}) está jogando...`);
+            chosenMove = findBestMoveMinimax(board, depth);
             break;
         case 4:
             console.log("IA Nível 4 (Avançado) ainda não implementado.");
@@ -129,4 +130,85 @@ function evaluateBoard(board) {
         }
     }
     return totalScore;
+}
+
+
+function findBestMoveMinimax(board, depth) {
+    let bestMove = null;
+    let bestScore = -Infinity; // A IA (preta, maximizadora) quer o maior score possível
+
+    const allMoves = generateAllLegalMoves('black', board);
+
+    for (const move of allMoves) {
+        // Simula o movimento
+        const tempBoard = JSON.parse(JSON.stringify(board));
+        tempBoard[move.to.row][move.to.col] = move.piece;
+        tempBoard[move.from.row][move.from.col] = undefined;
+
+        // Chama o Minimax para avaliar a posição APÓS este movimento.
+        // Como a IA jogou, o próximo a jogar é o humano (minimizador).
+        const score = minimax(tempBoard, depth - 1, false);
+
+        // Se a pontuação deste ramo for melhor que a melhor encontrada, atualize.
+        if (score > bestScore) {
+            bestScore = score;
+            bestMove = move;
+        }
+    }
+
+    return bestMove || findRandomMove(allMoves); // Se algo der errado, joga aleatório
+}
+
+
+
+function minimax(board, depth, isMaximizingPlayer) {
+    // --- CONDIÇÃO DE PARADA ---
+    // Se atingimos a profundidade máxima ou o jogo acabou, paramos de "pensar"
+    // e retornamos a pontuação do tabuleiro como ele está.
+    if (depth === 0) {
+        return evaluateBoard(board);
+    }
+
+    // --- TURNO DA IA (Maximizador) ---
+    // A IA quer encontrar o movimento que leva à maior pontuação.
+    if (isMaximizingPlayer) {
+        let maxScore = -Infinity;
+        const allMoves = generateAllLegalMoves('black', board);
+
+        // Se não houver movimentos, o jogo acabou.
+        if (allMoves.length === 0) return evaluateBoard(board);
+
+        for (const move of allMoves) {
+            const tempBoard = JSON.parse(JSON.stringify(board));
+            tempBoard[move.to.row][move.to.col] = move.piece;
+            tempBoard[move.from.row][move.from.col] = undefined;
+
+            // Chama a si mesma para o próximo nível, diminuindo a profundidade
+            // e trocando o jogador (agora é o minimizador).
+            const score = minimax(tempBoard, depth - 1, false);
+            maxScore = Math.max(maxScore, score);
+        }
+        return maxScore;
+    }
+    // --- TURNO DO HUMANO (Minimizador) ---
+    // O humano quer encontrar o movimento que leva à menor pontuação para a IA.
+    else {
+        let minScore = Infinity;
+        const allMoves = generateAllLegalMoves('white', board);
+
+        // Se não houver movimentos, o jogo acabou.
+        if (allMoves.length === 0) return evaluateBoard(board);
+
+        for (const move of allMoves) {
+            const tempBoard = JSON.parse(JSON.stringify(board));
+            tempBoard[move.to.row][move.to.col] = move.piece;
+            tempBoard[move.from.row][move.from.col] = undefined; // Corrigido: from.col
+
+            // Chama a si mesma para o próximo nível, diminuindo a profundidade
+            // e trocando o jogador (agora é o maximizador).
+            const score = minimax(tempBoard, depth - 1, true);
+            minScore = Math.min(minScore, score);
+        }
+        return minScore;
+    }
 }
