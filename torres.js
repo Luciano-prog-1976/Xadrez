@@ -1,10 +1,10 @@
-function isLegalRookMove(piece, fromRow, fromCol, toRow, toCol) {
+function isLegalRookMove(piece, fromRow, fromCol, toRow, toCol, boardState) {
     // A torre move-se horizontal ou verticalmente
     if (fromRow === toRow || fromCol === toCol) {
         // Verifica se não há peças bloqueando o caminho
-        if (isPathClear(fromRow, fromCol, toRow, toCol)) {
+        if (isPathClear(fromRow, fromCol, toRow, toCol, boardState)) {
             // Verifica se a célula de destino está vazia ou contém uma peça adversária
-            const pieceAtDestination = board[toRow][toCol];
+            const pieceAtDestination = boardState[toRow][toCol];
             return pieceAtDestination === undefined || adversario(piece, pieceAtDestination);
         }
     }
@@ -12,7 +12,7 @@ function isLegalRookMove(piece, fromRow, fromCol, toRow, toCol) {
     return false;
 }
 
-function isPathClear(fromRow, fromCol, toRow, toCol) {
+function isPathClear(fromRow, fromCol, toRow, toCol, boardState) {
     // Verifica se não há peças no caminho entre a posição de origem e a posição de destino
     const rowStep = (fromRow === toRow) ? 0 : (toRow > fromRow) ? 1 : -1;
     const colStep = (fromCol === toCol) ? 0 : (toCol > fromCol) ? 1 : -1;
@@ -21,7 +21,7 @@ function isPathClear(fromRow, fromCol, toRow, toCol) {
     let currentCol = fromCol + colStep;
 
     while (currentRow !== toRow || currentCol !== toCol) {
-        if (board[currentRow][currentCol] !== undefined) {
+        if (boardState[currentRow][currentCol] !== undefined) {
             // Há uma peça no caminho
             return false;
         }
@@ -33,7 +33,7 @@ function isPathClear(fromRow, fromCol, toRow, toCol) {
     return true;
 }
 
-function isAttackedByRookOrQueen(kingRow, kingCol) {
+function isAttackedByRookOrQueen(kingRow, kingCol, boardState) {
     // Verifica as 4 direções (cima, baixo, esquerda, direita) para torre ou rainha
     const directions = [
         [-1, 0], [1, 0], [0, -1], [0, 1]  // Movimentos verticais e horizontais
@@ -44,7 +44,7 @@ function isAttackedByRookOrQueen(kingRow, kingCol) {
         let col = kingCol + direction[1];
         
         while (row >= 0 && row < 8 && col >= 0 && col < 8) {
-            const piece = board[row][col];
+            const piece = boardState[row][col];
             if (piece !== undefined) {
                 if ((piece === 'r' || piece === 'R') || (piece === 'q' || piece === 'Q')) {
                     return true;

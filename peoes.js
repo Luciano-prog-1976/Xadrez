@@ -1,7 +1,7 @@
-function isLegalPawnMove(piece, fromRow, fromCol, toRow, toCol) {
+function isLegalPawnMove(piece, fromRow, fromCol, toRow, toCol, boardState) {
     // Determina a direção do movimento com base na cor da peça
     const direction = piece === 'P' ? -1 : 1;
-    const pieceAtDestination = board[toRow][toCol];
+    const pieceAtDestination = boardState[toRow][toCol];
 
     // --- Verificação de Movimentos ---
 
@@ -15,7 +15,7 @@ function isLegalPawnMove(piece, fromRow, fromCol, toRow, toCol) {
         const isInitialRow = (piece === 'P' && fromRow === 6) || (piece === 'p' && fromRow === 1);
         if (isInitialRow && toRow === fromRow + 2 * direction) {
             // Verifica se o caminho está livre (a casa diretamente à frente)
-            if (board[fromRow + direction][fromCol] === undefined) {
+            if (boardState[fromRow + direction][fromCol] === undefined) {
                 return true;
             }
         }
@@ -39,21 +39,21 @@ function isLegalPawnMove(piece, fromRow, fromCol, toRow, toCol) {
 
    
 
-function isAttackedByPawn(kingRow, kingCol) {
+function isAttackedByPawn(kingRow, kingCol, boardState) {
     // Peões atacam nas diagonais
     // Para peões brancos, eles atacam para a esquerda ou direita da linha acima
     // Para peões pretos, eles atacam para a esquerda ou direita da linha abaixo
     // Ajuste as condições para peões brancos e pretos
-    if (board[kingRow + 1] && board[kingRow + 1][kingCol - 1] === 'p') {  // Peão preto ataca
+    if (boardState[kingRow + 1] && boardState[kingRow + 1][kingCol - 1] === 'p') {  // Peão preto ataca
         return true;
     }
-    if (board[kingRow + 1] && board[kingRow + 1][kingCol + 1] === 'p') {  // Peão preto ataca
+    if (boardState[kingRow + 1] && boardState[kingRow + 1][kingCol + 1] === 'p') {  // Peão preto ataca
         return true;
     }
-    if (board[kingRow - 1] && board[kingRow - 1][kingCol - 1] === 'P') {  // Peão branco ataca
+    if (boardState[kingRow - 1] && boardState[kingRow - 1][kingCol - 1] === 'P') {  // Peão branco ataca
         return true;
     }
-    if (board[kingRow - 1] && board[kingRow - 1][kingCol + 1] === 'P') {  // Peão branco ataca
+    if (boardState[kingRow - 1] && boardState[kingRow - 1][kingCol + 1] === 'P') {  // Peão branco ataca
         return true;
     }
 

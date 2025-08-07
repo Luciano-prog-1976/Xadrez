@@ -1,20 +1,20 @@
-function isLegalBishopMove(piece, fromRow, fromCol, toRow, toCol) {
+function isLegalBishopMove(piece, fromRow, fromCol, toRow, toCol, boardState) {
     // O bispo se move nas diagonais
     const rowDiff = Math.abs(toRow - fromRow);
     const colDiff = Math.abs(toCol - fromCol);
     
     // Verifica se o movimento é diagonal (diferença de linhas igual à diferença de colunas)
     if (rowDiff === colDiff && rowDiff > 0) {
-        if (isPathClear(fromRow, fromCol, toRow, toCol)) {
+        if (isPathClear(fromRow, fromCol, toRow, toCol, boardState)) {
             // Verifica se a célula de destino está vazia ou contém uma peça adversária
-            const pieceAtDestination = board[toRow][toCol];
+            const pieceAtDestination = boardState[toRow][toCol];
             return pieceAtDestination === undefined || adversario(piece, pieceAtDestination);
         }
     }
     return false;
 }
 
-function isAttackedByBishopOrQueen(kingRow, kingCol) {
+function isAttackedByBishopOrQueen(kingRow, kingCol, boardState) {
     // Verifica as 4 direções diagonais para bispo ou rainha
     const directions = [
         [-1, -1], [-1, 1], [1, -1], [1, 1]  // Movimentos diagonais
@@ -25,7 +25,7 @@ function isAttackedByBishopOrQueen(kingRow, kingCol) {
         let col = kingCol + direction[1];
         
         while (row >= 0 && row < 8 && col >= 0 && col < 8) {
-            const piece = board[row][col];
+            const piece = boardState[row][col];
             if (piece !== undefined) {
                 if ((piece === 'b' || piece === 'B') || (piece === 'q' || piece === 'Q')) {
                     return true;

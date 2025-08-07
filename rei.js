@@ -1,12 +1,12 @@
 // Dentro de rei.js
 
-function isLegalKingMove(piece, fromRow, fromCol, toRow, toCol) {
+function isLegalKingMove(piece, fromRow, fromCol, toRow, toCol, boardState) {
     const rowDiff = Math.abs(toRow - fromRow);
     const colDiff = Math.abs(toCol - fromCol);
 
     // 1. Verifica se o movimento é de uma casa em qualquer direção
     if (rowDiff <= 1 && colDiff <= 1) {
-        const destinationPiece = board[toRow][toCol];
+        const destinationPiece = boardState[toRow][toCol];
         // O rei pode se mover para uma casa vazia ou capturar um adversário.
         // A checagem de segurança (se a casa de destino está sob ataque)
         // será feita pela função isMoveSafe.
@@ -16,16 +16,16 @@ function isLegalKingMove(piece, fromRow, fromCol, toRow, toCol) {
     // 2. Verifica se é um movimento de roque (duas casas)
     if (rowDiff === 0 && colDiff === 2) {
         // A lógica detalhada do roque é tratada na função separada.
-        return isLegalCastleMove(piece, fromRow, fromCol, toRow, toCol);
+        return isLegalCastleMove(piece, fromRow, fromCol, toRow, toCol, boardState);
     }
 
     // Se não for nenhum dos acima, o movimento é ilegal
     return false;
 }
 
-function isPathSafeForKing(positions, kingPiece) {
+function isPathSafeForKing(positions, kingPiece, boardState) {
     for (let pos of positions) {
-        if (isKingUnderAttack(pos.row, pos.col, kingPiece)) {
+        if (isKingUnderAttack(pos.row, pos.col, kingPiece, boardState)) {
             console.log("Rei está sob ataque em:", pos.row, pos.col);
             return false;
         }
@@ -33,7 +33,7 @@ function isPathSafeForKing(positions, kingPiece) {
     return true;
 }
 
-function isLegalCastleMove(piece, fromRow, fromCol, toRow, toCol) {
+function isLegalCastleMove(piece, fromRow, fromCol, toRow, toCol, boardState) {
     // Se o rei já se moveu, o roque não é permitido
     if(piece === 'K' && whiteKingMoved) return false;
     if(piece === 'k' && blackKingMoved) return false;
@@ -43,15 +43,15 @@ function isLegalCastleMove(piece, fromRow, fromCol, toRow, toCol) {
         // Verifica a torre na posição esperada e se ela se moveu
         if(piece ==='K' && whiteRookMovedRight) return false;
         if(piece ==='k' && blackRookMovedRight) return false;
-        if (board[fromRow][7] === 'R' || board[fromRow][7] === 'r') {
-            if (isPathClear(fromRow, fromCol, toRow, toCol)) {
+        if (boardState[fromRow][7] === 'R' || boardState[fromRow][7] === 'r') {
+            if (isPathClear(fromRow, fromCol, toRow, toCol, boardState)) {
                 // Verifica se as casas pelas quais o rei passa estão seguras:
                 // Por exemplo, para roque curto, verifica [fromRow, fromCol], [fromRow, fromCol+1] e [fromRow, fromCol+2]
                 if (isPathSafeForKing([
                         { row: fromRow, col: fromCol },
                         { row: fromRow, col: fromCol + 1 },
                         { row: fromRow, col: fromCol + 2 }
-                    ], piece)) {
+                    ], piece, boardState)) {
                     return true;
                 }
             }
@@ -61,14 +61,14 @@ function isLegalCastleMove(piece, fromRow, fromCol, toRow, toCol) {
     if (toCol === fromCol - 2 && fromRow === toRow) {
         if(piece === 'K' && whiteRookMovedLeft) return false;
         if(piece === 'k' && blackRookMovedLeft) return false;
-        if (board[fromRow][0] === 'R' || board[fromRow][0] === 'r') {
-            if (isPathClear(fromRow, fromCol, toRow, toCol)) {
+        if (boardState[fromRow][0] === 'R' || boardState[fromRow][0] === 'r') {
+            if (isPathClear(fromRow, fromCol, toRow, toCol, boardState)) {
                 // Para roque longo, verifica [fromRow, fromCol], [fromRow, fromCol-1] e [fromRow, fromCol-2]
                 if (isPathSafeForKing([
                         { row: fromRow, col: fromCol },
                         { row: fromRow, col: fromCol - 1 },
                         { row: fromRow, col: fromCol - 2 }
-                    ], piece)) {
+                    ], piece, boardState)) {
                     return true;
                 }
             }
@@ -103,10 +103,10 @@ function isEnemy(kingPiece, attacker) {
 
 
 
-function isKingUnderAttack(kingRow, kingCol, kingPiece) {  
+function isKingUnderAttack(kingRow, kingCol, kingPiece, boardState) {  
     // Se kingPiece não foi fornecido, pega do tabuleiro
-    if (!kingPiece && board[kingRow] && board[kingRow][kingCol]) {
-        kingPiece = board[kingRow][kingCol];
+    if (!kingPiece && boardState[kingRow] && boardState[kingRow][kingCol]) {
+        kingPiece = boardState[kingRow][kingCol];
     }
     if (!kingPiece) {
         return false;
@@ -117,14 +117,14 @@ function isKingUnderAttack(kingRow, kingCol, kingPiece) {
     if (kingPiece === kingPiece.toUpperCase()) { // Rei branco
         // Verifica ataques de peões pretos (que vêm de cima)
         if (kingRow > 0) {
-            if (kingCol > 0 && board[kingRow - 1][kingCol - 1] === 'p') return true;
-            if (kingCol < 7 && board[kingRow - 1][kingCol + 1] === 'p') return true;
+            if (kingCol > 0 && boardState[kingRow - 1][kingCol - 1] === 'p') return true;
+            if (kingCol < 7 && boardState[kingRow - 1][kingCol + 1] === 'p') return true;
         }
     } else { // Rei preto
         // Verifica ataques de peões brancos (que vêm de baixo)
         if (kingRow < 7) {
-            if (kingCol > 0 && board[kingRow + 1][kingCol - 1] === 'P') return true;
-            if (kingCol < 7 && board[kingRow + 1][kingCol + 1] === 'P') return true;
+            if (kingCol > 0 && boardState[kingRow + 1][kingCol - 1] === 'P') return true;
+            if (kingCol < 7 && boardState[kingRow + 1][kingCol + 1] === 'P') return true;
         }
     }
 
@@ -138,7 +138,7 @@ function isKingUnderAttack(kingRow, kingCol, kingPiece) {
         const newRow = kingRow + move[0];
         const newCol = kingCol + move[1];
         if (newRow >= 0 && newRow < 8 && newCol >= 0 && newCol < 8) {
-            const attacker = board[newRow][newCol];
+            const attacker = boardState[newRow][newCol];
             if ((attacker === 'n' || attacker === 'N') && isEnemy(kingPiece, attacker)) {
                 return true;
             }
@@ -153,7 +153,7 @@ function isKingUnderAttack(kingRow, kingCol, kingPiece) {
         let r = kingRow + direction[0];
         let c = kingCol + direction[1];
         while (r >= 0 && r < 8 && c >= 0 && c < 8) {
-            const attacker = board[r][c];
+            const attacker = boardState[r][c];
             if (attacker !== undefined) {
                 if (isEnemy(kingPiece, attacker)) {
                     if (attacker.toLowerCase() === 'r' || attacker.toLowerCase() === 'q') {
@@ -175,7 +175,7 @@ function isKingUnderAttack(kingRow, kingCol, kingPiece) {
         let r = kingRow + direction[0];
         let c = kingCol + direction[1];
         while (r >= 0 && r < 8 && c >= 0 && c < 8) {
-            const attacker = board[r][c];
+            const attacker = boardState[r][c];
             if (attacker !== undefined) {
                 if (isEnemy(kingPiece, attacker)) {
                     if (attacker.toLowerCase() === 'b' || attacker.toLowerCase() === 'q') {
@@ -200,7 +200,7 @@ function isKingUnderAttack(kingRow, kingCol, kingPiece) {
         const newRow = kingRow + move[0];
         const newCol = kingCol + move[1];
         if (newRow >= 0 && newRow < 8 && newCol >= 0 && newCol < 8) {
-            const attacker = board[newRow][newCol];
+            const attacker = boardState[newRow][newCol];
             if (attacker && attacker.toLowerCase() === 'k' && isEnemy(kingPiece, attacker)) {
                 return true;
             }
@@ -210,7 +210,7 @@ function isKingUnderAttack(kingRow, kingCol, kingPiece) {
     return false;
 }
 
-function isAttackedByKing(kingRow, kingCol) {
+function isAttackedByKing(kingRow, kingCol, boardState) {
     const kingMoves = [
         [-1, -1], [-1, 0], [-1, 1],
         [0, -1],          [0, 1],
@@ -221,7 +221,7 @@ function isAttackedByKing(kingRow, kingCol) {
         const newCol = kingCol + move[1];
         
         if (newRow >= 0 && newRow < 8 && newCol >= 0 && newCol < 8) {
-            const piece = board[newRow][newCol];
+            const piece = boardState[newRow][newCol];
             if (piece && piece.toLowerCase() === 'k') {
                 return true;
             }
@@ -234,13 +234,13 @@ function isAttackedByKing(kingRow, kingCol) {
 // Dentro de rei.js
 
 function isCheckmate(color) {
-    const kingPos = findKing(color);
+    const kingPos = findKing(color, board);
     if (!kingPos) {
         return false; // Não há rei, não há xeque-mate.
     }
 
     // 1. Para ser xeque-mate, o rei DEVE estar em xeque.
-    if (!isKingUnderAttack(kingPos.row, kingPos.col, board[kingPos.row][kingPos.col])) {
+    if (!isKingUnderAttack(kingPos.row, kingPos.col, board[kingPos.row][kingPos.col]), board) {
         return false;
     }
 

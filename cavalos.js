@@ -1,4 +1,4 @@
-function isLegalKnightMove(piece, fromRow, fromCol, toRow, toCol) {
+function isLegalKnightMove(piece, fromRow, fromCol, toRow, toCol, boardState) {
     const rowDiff = Math.abs(toRow - fromRow);
     const colDiff = Math.abs(toCol - fromCol);
 
@@ -10,7 +10,7 @@ function isLegalKnightMove(piece, fromRow, fromCol, toRow, toCol) {
     }
 
     // 2. Agora, verifica o que há na casa de destino
-    const destinationPiece = board[toRow][toCol];
+    const destinationPiece = boardState[toRow][toCol];
 
     // O movimento é válido se a casa de destino estiver vazia (undefined)...
     if (destinationPiece === undefined) {
@@ -28,14 +28,14 @@ function isLegalKnightMove(piece, fromRow, fromCol, toRow, toCol) {
     return false;
 }
 
-function isAttackedByKnight(kingRow, kingCol) {
+function isAttackedByKnight(kingRow, kingCol, boardState) {
     const knightMoves = [
         [-2, -1], [-2, 1], [2, -1], [2, 1],
         [-1, -2], [-1, 2], [1, -2], [1, 2]
     ];
 
     // Obtém a peça do rei para determinar sua cor
-    const kingPiece = board[kingRow][kingCol]; // 'K' (branco) ou 'k' (preto)
+    const kingPiece = boardState[kingRow][kingCol]; // 'K' (branco) ou 'k' (preto)
     let enemyKnight;
     if (kingPiece === kingPiece.toUpperCase()) {
         // Se o rei é branco, os inimigos serão pretos (minúsculas)
@@ -50,7 +50,7 @@ function isAttackedByKnight(kingRow, kingCol) {
         const newRow = kingRow + move[0];
         const newCol = kingCol + move[1];
         
-        if (board[newRow] && board[newRow][newCol] === enemyKnight) {
+        if (boardState[newRow] && boardState[newRow][newCol] === enemyKnight) {
             return true;
         }
     }

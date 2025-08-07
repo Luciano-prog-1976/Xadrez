@@ -203,7 +203,7 @@ function makeMove(row, col) {
         }
         
         // Tenta fazer o movimento
-        if (isLegalMove(piece, fromRow, fromCol, row, col)) {
+        if (isLegalMove(piece, fromRow, fromCol, row, col, board)) {
             // Realiza o movimento
             board[row][col] = piece;
             board[fromRow][fromCol] = undefined;
@@ -325,7 +325,7 @@ function makeMove(row, col) {
             
             if ((isWhitePiece && isPlayerTurnWhite) || (!isWhitePiece && !isPlayerTurnWhite)) {
                 // Verifica se o rei está em xeque e se o jogador está tentando mover outra peça
-                const kingInCheck = isKingInCheck(currentTurn);
+                const kingInCheck = isKingInCheck(currentTurn, board);
                 if(kingInCheck && piece.toUpperCase() !=='K') {
                     // Se o rei está em xeque, só pode mover o rei ou bloquear o xeque
                     // A verificação exata será feita em isLegalMove, mas podemos alertar
@@ -340,14 +340,14 @@ function makeMove(row, col) {
     }
 }
 
-function findKing(color) {
+function findKing(color, boardState) { // Adiciona boardState
     console.log("Procurando rei", color);
-    console.table(board);
+    console.table(boardState);
 
     const target = color === 'white' ? 'K' : 'k';
     for (let i = 0; i < 8; i++) {
         for (let j = 0; j < 8; j++) {
-            if (board[i][j] === target){ 
+            if (boardState[i][j] === target){ 
                 console.log(`Rei ${color} encontrado em [${i},${j}]`)
              return { row: i, col: j };
             }
@@ -357,10 +357,10 @@ function findKing(color) {
     return null;
 }
 
-function isKingInCheck(color) {
-    const kingPos = findKing(color);
+function isKingInCheck(color, boardState) {
+    const kingPos = findKing(color, boardState);
     if (!kingPos) return false;
-    return isKingUnderAttack(kingPos.row, kingPos.col, board[kingPos.row][kingPos.col]);
+    return isKingUnderAttack(kingPos.row, kingPos.col, board[kingPos.row][kingPos.col], boardState);
 }
 // Função para atualizar mensagens do jogo
 function updateGameMessage(message, type = '') {
@@ -376,9 +376,9 @@ function updateGameMessage(message, type = '') {
 // Função para verificar e anunciar xeque
 function announceCheck() {
     const opponentColor = currentTurn; // Quem acabou de jogar pode ter colocado o rei adversário em xeque
-    const kingPos = findKing(opponentColor);
+    const kingPos = findKing(opponentColor, board);
     
-    if (kingPos && isKingUnderAttack(kingPos.row, kingPos.col, board[kingPos.row][kingPos.col])) {
+    if (kingPos && isKingUnderAttack(kingPos.row, kingPos.col, board[kingPos.row][kingPos.col], board)) {
         const message = opponentColor === 'white' ? 
             "Rei Branco em Xeque!" : "Rei Preto em Xeque!";
         updateGameMessage(message, 'check');
@@ -400,28 +400,30 @@ function adversario(peca,destino){
    
 }
 
-function isMoveSafe(piece, fromRow, fromCol, toRow, toCol) {
-    // Salva estado original
-    const originalDestination = board[toRow][toCol];
-    const originalSource = board[fromRow][fromCol];
 
-    // Executa movimento temporário
-    board[toRow][toCol] = piece;
-    board[fromRow][fromCol] = undefined;
-    
-    //Encontra o rei da mesma cor
+function isMoveSafe(piece, fromRow, fromCol, toRow, toCol, boardState) {
+    // ESTA FUNÇÃO AGORA OPERA NO 'boardState' RECEBIDO, NÃO NO 'board' GLOBAL
+
+    // Salva estado original
+    const originalDestination = boardState[toRow][toCol];
+
+    // Executa movimento temporário NO TABULEIRO RECEBIDO
+    boardState[toRow][toCol] = piece;
+    boardState[fromRow][fromCol] = undefined;
+
+    // Encontra o rei da mesma cor NO TABULEIRO RECEBIDO
     const kingColor = piece === piece.toUpperCase() ? 'white' : 'black';
-    const kingPos = findKing (kingColor);
+    const kingPos = findKing(kingColor, boardState); // <-- Passa o tabuleiro para findKing
 
     let isSafe = true;
     if (kingPos) {
-        // Verifica se o rei está sob ataque após o movimento
-        isSafe = !isKingUnderAttack(kingPos.row, kingPos.col, board[kingPos.row][kingPos.col]);
+        // Verifica se o rei está sob ataque NO TABULEIRO RECEBIDO
+        isSafe = !isKingUnderAttack(kingPos.row, kingPos.col, boardState[kingPos.row][kingPos.col], boardState); // <-- Passa o tabuleiro
     }
 
-    // Restaura estado original
-    board[fromRow][fromCol] = piece;
-    board[toRow][toCol] = originalDestination;
+    // Restaura estado original NO TABULEIRO RECEBIDO
+    boardState[fromRow][fromCol] = piece;
+    boardState[toRow][toCol] = originalDestination;
 
     return isSafe;
 }
@@ -447,30 +449,30 @@ function initBoard() {
 }
 
 
-function isLegalMove(piece, fromRow, fromCol, toRow, toCol) {
+function isLegalMove(piece, fromRow, fromCol, toRow, toCol, boardState) {
     // Verifica primeiro as regras básicas da peça
     let basicMoveValid = false;
 
     switch(piece.toUpperCase()){
         case 'P':
             // A nova chamada não precisa mais dos parâmetros 'isCapture' ou 'enPassantTarget'
-            basicMoveValid = isLegalPawnMove(piece, fromRow, fromCol, toRow, toCol); 
+            basicMoveValid = isLegalPawnMove(piece, fromRow, fromCol, toRow, toCol, boardState); 
             break;
 
         case 'R':        
-            basicMoveValid = isLegalRookMove(piece, fromRow, fromCol, toRow, toCol);
+            basicMoveValid = isLegalRookMove(piece, fromRow, fromCol, toRow, toCol, boardState);
             break;
         case 'B':
-            basicMoveValid = isLegalBishopMove(piece,fromRow,fromCol,toRow,toCol);
+            basicMoveValid = isLegalBishopMove(piece,fromRow,fromCol,toRow,toCol, boardState);
             break;
         case 'N':
-            basicMoveValid = isLegalKnightMove(piece,fromRow,fromCol,toRow,toCol);
+            basicMoveValid = isLegalKnightMove(piece,fromRow,fromCol,toRow,toCol, boardState);
             break;
         case 'Q':
-            basicMoveValid = isLegalQueenMove(piece,fromRow,fromCol,toRow,toCol);
+            basicMoveValid = isLegalQueenMove(piece,fromRow,fromCol,toRow,toCol, boardState);
             break;            
         case 'K':
-            basicMoveValid = isLegalKingMove(piece,fromRow,fromCol,toRow,toCol);
+            basicMoveValid = isLegalKingMove(piece,fromRow,fromCol,toRow,toCol, boardState);
             break;
         default:
             basicMoveValid = false;  
@@ -480,7 +482,7 @@ function isLegalMove(piece, fromRow, fromCol, toRow, toCol) {
     if (!basicMoveValid) return false;
 
     // Verifica se o movimento não coloca/continua o próprio rei em xeque
-    return isMoveSafe(piece, fromRow, fromCol, toRow, toCol);
+    return isMoveSafe(piece, fromRow, fromCol, toRow, toCol, boardState);
 }
 // Chama a função de inicialização do tabuleiro quando a página carrega
 initBoard();
