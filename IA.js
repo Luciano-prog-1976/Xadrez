@@ -71,6 +71,19 @@ const kingPST = [ // Abertura e Meio-jogo
 ];
 
 /**
+ * Cria uma cópia profunda e correta do tabuleiro, preservando 'undefined'.
+ * @param {Array<Array<string>>} board - O tabuleiro a ser copiado.
+ * @returns {Array<Array<string>>} Uma nova instância do tabuleiro.
+ */
+function deepCopyBoard(board) {
+    const newBoard = [];
+    for (let i = 0; i < 8; i++) {
+        newBoard.push([...board[i]]); // Copia cada linha individualmente
+    }
+    return newBoard;
+}
+
+/**
  * Gera todos os movimentos legais para uma determinada cor.
  * @param {string} color - 'white' ou 'black'.
  * @param {Array<Array<string>>} currentBoard - O estado atual do tabuleiro.
@@ -120,7 +133,7 @@ function findGreedyMove(allMoves, board) {
 
     for (const move of allMoves) {
         // Simula o movimento
-        const tempBoard = JSON.parse(JSON.stringify(board));
+        const tempBoard = deepCopyBoard(board);
         tempBoard[move.to.row][move.to.col] = move.piece;
         tempBoard[move.from.row][move.from.col] = undefined;
 
@@ -136,7 +149,7 @@ function findGreedyMove(allMoves, board) {
 }
 
 
-// A função principal da IA agora é um ROTEADOR
+// Em IA.js
 function makeComputerMove() {
     if (gameOver || currentTurn !== 'black') return;
 
@@ -148,7 +161,7 @@ function makeComputerMove() {
     }
 
     let chosenMove;
-    const depth = 2; // Profundidade "pensada". Aumentar deixa a IA mais forte, mas lenta. Comece com 2.
+    let depth; // Declaramos 'depth' aqui fora
 
     // Roteador de Dificuldade
     switch (aiDifficulty) {
@@ -161,13 +174,14 @@ function makeComputerMove() {
             chosenMove = findGreedyMove(allMoves, board);
             break;
         case 3:
+            depth = 3; // Apenas atribuímos o valor
             console.log(`IA Nível 3 (Minimax, profundidade ${depth}) está jogando...`);
             chosenMove = findBestMoveMinimax(board, depth);
             break;
-        case 4: // Minimax com Poda Alfa-Beta
-            const depth = 3; // Tente com 4! Agora deve ser rápido.
+        case 4:
+            depth = 4; // Apenas atribuímos o valor
             console.log(`IA Nível 4 (Alfa-Beta, profundidade ${depth}) está jogando...`);
-            chosenMove = findBestMoveMinimax(board, depth); // A mesma função, pois a mágica está no minimax que ela chama
+            chosenMove = findBestMoveMinimax(board, depth);
             break;
         default:
             chosenMove = findRandomMove(allMoves);
@@ -175,15 +189,19 @@ function makeComputerMove() {
 
     console.log("IA escolheu o movimento:", chosenMove);
 
-    // Executa o movimento escolhido
-    board[chosenMove.to.row][chosenMove.to.col] = chosenMove.piece;
-    board[chosenMove.from.row][chosenMove.from.col] = undefined;
+    // Executa o movimento escolhido (se não for nulo)
+    if (chosenMove) {
+        board[chosenMove.to.row][chosenMove.to.col] = chosenMove.piece;
+        board[chosenMove.from.row][chosenMove.from.col] = undefined;
 
-    // Finaliza o turno da IA (renderiza, passa o turno, etc.)
-    renderBoard();
-    currentTurn = 'white';
-    updateGameMessage("Sua vez (Brancas)");
-    announceCheck();
+        // Finaliza o turno da IA
+        renderBoard();
+        currentTurn = 'white';
+        updateGameMessage("Sua vez (Brancas)");
+        announceCheck();
+    } else {
+        console.error("A IA não conseguiu escolher um movimento!");
+    }
 }
 
 
@@ -229,6 +247,16 @@ function evaluateBoard(board) {
             }
         }
     }
+    /* Trecho temporariamente desativado
+    // ***** NOVO: CÁLCULO DE MOBILIDADE *****
+    // Gera movimentos para ambos os jogadores para ver quem tem mais opções
+    const whiteMoves = generateAllLegalMoves('white', board);
+    const blackMoves = generateAllLegalMoves('black', board);
+
+    // Multiplicamos por um valor pequeno. A IA (pretas) ganha pontos por ter mais movimentos.
+    const mobilityScore = (blackMoves.length - whiteMoves.length) * 2; // Bônus de 0.02 peões por movimento extra
+    totalScore += mobilityScore;
+    // ***** FIM DO NOVO CÓDIGO *****  */
     return totalScore;
 }
 
@@ -241,12 +269,20 @@ function findBestMoveMinimax(board, depth) {
     const allMoves = generateAllLegalMoves('black', board);
 
     for (const move of allMoves) {
-        const tempBoard = JSON.parse(JSON.stringify(board));
+        const tempBoard = deepCopyBoard(board);
         tempBoard[move.to.row][move.to.col] = move.piece;
         tempBoard[move.from.row][move.from.col] = undefined;
 
         // A chamada inicial usa -Infinity e +Infinity
-        const score = minimax(tempBoard, depth - 1, -Infinity, Infinity, false);
+        let score = minimax(tempBoard, depth - 1, -Infinity, Infinity, false);
+
+        // ***** NOVO: BÔNUS POR DAR XEQUE *****
+        // Após o movimento, verificamos se o rei branco está em xeque.
+        const whiteKingPos = findKing('white', tempBoard);
+        if (whiteKingPos && isKingUnderAttack(whiteKingPos.row, whiteKingPos.col, 'K', tempBoard)) {
+            score += 25; // Adiciona um bônus de 0.25 peões por dar xeque
+        }
+        // ***** FIM DO NOVO CÓDIGO *****
 
         if (score > bestScore) {
             bestScore = score;
@@ -257,48 +293,51 @@ function findBestMoveMinimax(board, depth) {
 }
 
 
+// Em IA.js
 function minimax(board, depth, alpha, beta, isMaximizingPlayer) {
+    const color = isMaximizingPlayer ? 'black' : 'white';
+    const allMoves = generateAllLegalMoves(color, board);
+
+    // CONDIÇÃO DE PARADA CORRIGIDA
+    if (allMoves.length === 0) {
+        const kingPos = findKing(color, board); // Usa o 'board' da simulação
+        // A verificação de ataque também usa o 'board' da simulação
+        if (kingPos && isKingUnderAttack(kingPos.row, kingPos.col, board[kingPos.row][kingPos.col], board)) {
+            return isMaximizingPlayer ? -99999 : 99999;
+        } else {
+            return 0; // Empate
+        }
+    }
+
     if (depth === 0) {
         return evaluateBoard(board);
     }
 
-    if (isMaximizingPlayer) { // Turno da IA (Pretas)
+    if (isMaximizingPlayer) {
         let maxScore = -Infinity;
-        const allMoves = generateAllLegalMoves('black', board);
-        if (allMoves.length === 0) return evaluateBoard(board);
-
         for (const move of allMoves) {
-            const tempBoard = JSON.parse(JSON.stringify(board));
+            const tempBoard = deepCopyBoard(board);
             tempBoard[move.to.row][move.to.col] = move.piece;
             tempBoard[move.from.row][move.from.col] = undefined;
-
             const score = minimax(tempBoard, depth - 1, alpha, beta, false);
             maxScore = Math.max(maxScore, score);
-
-            // Poda Alfa
             alpha = Math.max(alpha, score);
             if (beta <= alpha) {
-                break; // Poda!
+                break;
             }
         }
         return maxScore;
-    } else { // Turno do Humano (Brancas)
+    } else {
         let minScore = Infinity;
-        const allMoves = generateAllLegalMoves('white', board);
-        if (allMoves.length === 0) return evaluateBoard(board);
-
         for (const move of allMoves) {
-            const tempBoard = JSON.parse(JSON.stringify(board));
+            const tempBoard = deepCopyBoard(board);
             tempBoard[move.to.row][move.to.col] = move.piece;
             tempBoard[move.from.row][move.from.col] = undefined;
-
             const score = minimax(tempBoard, depth - 1, alpha, beta, true);
             minScore = Math.min(minScore, score);
-
-            // Poda Beta
             beta = Math.min(beta, score);
             if (beta <= alpha) {
-                break; // Poda!
+                break;
             }
         }
         return minScore;
