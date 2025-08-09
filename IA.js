@@ -97,6 +97,34 @@ function deepCopyBoard(board) {
     return newBoard;
 }
 
+
+/**
+ * Ordena os movimentos para otimizar a poda Alfa-Beta.
+ * A heurística mais simples e eficaz é verificar capturas primeiro.
+ * @param {Array<object>} moves - A lista de movimentos a ser ordenada.
+ * @param {Array<Array<string>>} board - O tabuleiro para verificar se um lance é captura.
+ * @returns {Array<object>} A lista de movimentos ordenada.
+ */
+function orderMoves(moves, board) {
+    const scoredMoves = moves.map(move => {
+        let score = 0;
+        const targetPiece = board[move.to.row][move.to.col];
+
+        // Se o movimento é uma captura, damos a ele uma pontuação alta
+        if (targetPiece !== undefined) {
+            // Técnica MVV-LVA (Most Valuable Victim - Least Valuable Attacker) simplificada
+            // Damos mais pontos por capturar peças de maior valor.
+            score = 10 * Math.abs(pieceValues[targetPiece]) - Math.abs(pieceValues[move.piece]);
+        }
+        return { move, score };
+    });
+
+    // Ordena os movimentos em ordem decrescente de pontuação
+    scoredMoves.sort((a, b) => b.score - a.score);
+
+    // Retorna apenas a lista de movimentos ordenada
+    return scoredMoves.map(sm => sm.move);
+}
 /**
  * Gera todos os movimentos legais para uma determinada cor.
  * @param {string} color - 'white' ou 'black'.
@@ -324,28 +352,35 @@ function evaluateBoard(board) {
 }
 
 
-// Em ia.js
-
+// Em IA.js
 function findBestMoveMinimax(board, depth) {
     let bestMove = null;
     let bestScore = -Infinity;
-    const allMoves = generateAllLegalMoves('black', board);
+    let allMoves = generateAllLegalMoves('black', board);
+    
+    // Ordena os movimentos no nível raiz também!
+    allMoves = orderMoves(allMoves, board);
 
     for (const move of allMoves) {
         const tempBoard = deepCopyBoard(board);
         tempBoard[move.to.row][move.to.col] = move.piece;
         tempBoard[move.from.row][move.from.col] = undefined;
 
-        // A chamada inicial usa -Infinity e +Infinity
         let score = minimax(tempBoard, depth - 1, -Infinity, Infinity, false);
 
-        // ***** NOVO: BÔNUS POR DAR XEQUE *****
-        // Após o movimento, verificamos se o rei branco está em xeque.
+        // BÔNUS POR DAR XEQUE
         const whiteKingPos = findKing('white', tempBoard);
         if (whiteKingPos && isKingUnderAttack(whiteKingPos.row, whiteKingPos.col, 'K', tempBoard)) {
-            score += 25; // Adiciona um bônus de 0.25 peões por dar xeque
+            score += 25;
         }
-        // ***** FIM DO NOVO CÓDIGO *****
+
+        // ***** NOVO: PENALIDADE REFINADA PARA RAINHA PRECOCE *****
+        // Se a peça movida é a rainha e estamos nos primeiros 8 lances do jogo,
+        // aplica uma pequena penalidade para desencorajar isso.
+        if (move.piece === 'q' && moveHistory.length < 16) { // 16 ply = 8 lances completos
+            score -= 30; // Penalidade de 0.3 peões
+        }
+        // ***** FIM DA PENALIDADE REFINADA *****
 
         if (score > bestScore) {
             bestScore = score;
@@ -359,7 +394,11 @@ function findBestMoveMinimax(board, depth) {
 // Em IA.js
 function minimax(board, depth, alpha, beta, isMaximizingPlayer) {
     const color = isMaximizingPlayer ? 'black' : 'white';
-    const allMoves = generateAllLegalMoves(color, board);
+    let   allMoves = generateAllLegalMoves(color, board);
+
+     // ***** MELHORIA PRINCIPAL: ORDENAÇÃO DE MOVIMENTOS *****
+    allMoves = orderMoves(allMoves, board);
+    // ***** FIM DA MELHORIA *****
 
     // CONDIÇÃO DE PARADA CORRIGIDA
     if (allMoves.length === 0) {

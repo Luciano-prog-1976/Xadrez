@@ -89,7 +89,7 @@ function completeMoveAfterPromotion() {
     const inCheck = announceCheck();
 
     // Verificar xeque-mate
-    if(isCheckmate(currentTurn)){
+    if(isCheckmate(currentTurn, board)){
         const winner = currentTurn ==='white' ? 'black' : 'white';
         const winnerName = winner === 'white' ? 'Brancas' : 'Pretas';
         alert(`Xeque-mate! ${winnerName} vencem!`);
@@ -299,7 +299,7 @@ function makeMove(row, col) {
             setTimeout(makeComputerMove, 500); // A IA vai "pensar" por 500ms
 
             // Verificar xeque-mate no oponente
-            if (isCheckmate(currentTurn)) {
+            if (isCheckmate(currentTurn, board)) {
                 const winner = currentTurn === 'white' ? 'black' : 'white';
                 const winnerName = winner === 'white' ? 'Brancas':'Pretas';
                 alert(`Xeque-mate! ${winnerName} vencem!`);

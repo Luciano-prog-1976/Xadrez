@@ -231,30 +231,26 @@ function isAttackedByKing(kingRow, kingCol, boardState) {
 }
 
 
-// Dentro de rei.js
 
-function isCheckmate(color) {
-    const kingPos = findKing(color, board);
+// Mude a assinatura da função para aceitar 'boardState'
+function isCheckmate(color, boardState) { 
+    // Usa o boardState recebido para todas as verificações internas
+    const kingPos = findKing(color, boardState); 
     if (!kingPos) {
-        return false; // Não há rei, não há xeque-mate.
-    }
-
-    // 1. Para ser xeque-mate, o rei DEVE estar em xeque.
-    if (!isKingUnderAttack(kingPos.row, kingPos.col, board[kingPos.row][kingPos.col]), board) {
         return false;
     }
 
-    // 2. Se existir PELO MENOS UM movimento legal para o jogador, NÃO é xeque-mate.
-    //    Usamos a mesma função que a IA usa para encontrar seus movimentos!
-    const allLegalMoves = generateAllLegalMoves(color, board);
+    if (!isKingUnderAttack(kingPos.row, kingPos.col, boardState[kingPos.row][kingPos.col], boardState)) {
+        return false;
+    }
+
+    const allLegalMoves = generateAllLegalMoves(color, boardState);
 
     if (allLegalMoves.length > 0) {
-        // O jogador tem pelo menos uma forma de sair do xeque (movendo o rei,
-        // bloqueando ou capturando), então não é mate.
         return false;
     }
 
-    // 3. Se o rei está em xeque E não há nenhum movimento legal, ENTÃO é xeque-mate.
+    // Se chegou aqui, é mate.
     const winner = color === 'white' ? 'black' : 'white';
     const winnerName = winner === 'white' ? 'Brancas' : 'Pretas';
     updateGameMessage(`${winnerName} vencem por Xeque-mate!`, 'win');
