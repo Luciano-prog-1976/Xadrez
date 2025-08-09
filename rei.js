@@ -26,7 +26,7 @@ function isLegalKingMove(piece, fromRow, fromCol, toRow, toCol, boardState) {
 function isPathSafeForKing(positions, kingPiece, boardState) {
     for (let pos of positions) {
         if (isKingUnderAttack(pos.row, pos.col, kingPiece, boardState)) {
-            console.log("Rei está sob ataque em:", pos.row, pos.col);
+         // console.log("Rei está sob ataque em:", pos.row, pos.col);
             return false;
         }
     }

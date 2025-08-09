@@ -282,20 +282,17 @@ function makeMove(row, col) {
             showPromotionModal(piece === 'P' ? 'white' : 'black');
             return; // Pausar o fluxo até a escolha da promoção
         }
-            // Alternar turno
-           /* currentTurn = currentTurn === 'white' ? 'black' : 'white';
+            
 
-            // Atualiza a mensagem para o próximo turno
-            updateGameMessage(`Turno das ${currentTurn === 'white' ? 'Brancas' : 'Pretas'}`);
-
-            // Verifica se o movimento colocou o oponente em xeque
-            const inCheck = announceCheck();*/
-
-         // Alterna o turno para a IA
+            // Alterna o turno para a IA
             currentTurn = 'black';
             updateGameMessage("IA (Pretas) está pensando...");
             announceCheck(); // Anuncia se o rei preto está em xeque
 
+            // ***** NOVO: REGISTRAR LANCE NO HISTÓRICO *****
+            const moveString = `${String.fromCharCode(97 + fromCol)}${8 - fromRow}${String.fromCharCode(97 + col)}${8 - row}`;
+            moveHistory.push(moveString);
+            // ***** FIM DO NOVO CÓDIGO *****
             
             // Usamos um setTimeout para que a jogada não seja instantânea,
             // dando uma melhor experiência ao usuário.
@@ -341,14 +338,14 @@ function makeMove(row, col) {
 }
 
 function findKing(color, boardState) { // Adiciona boardState
-    console.log("Procurando rei", color);
-    console.table(boardState);
+//  console.log("Procurando rei", color);
+//  console.table(boardState);
 
     const target = color === 'white' ? 'K' : 'k';
     for (let i = 0; i < 8; i++) {
         for (let j = 0; j < 8; j++) {
             if (boardState[i][j] === target){ 
-                console.log(`Rei ${color} encontrado em [${i},${j}]`)
+             //  console.log(`Rei ${color} encontrado em [${i},${j}]`)
              return { row: i, col: j };
             }
         }

@@ -70,6 +70,20 @@ const kingPST = [ // Abertura e Meio-jogo
     [20, 30, 10,  0,  0, 10, 30, 20]
 ];
 
+
+// Um "Livro de Aberturas" simples. A chave é a sequência de lances, o valor é a resposta da IA.
+const openingBook = new Map();
+openingBook.set("e2e4", { from: { row: 1, col: 4 }, to: { row: 3, col: 4 } }); // 1. e4 -> Resposta: e5
+openingBook.set("d2d4", { from: { row: 1, col: 5 }, to: { row: 3, col: 5 } }); // 1. d4 -> Resposta: d5
+openingBook.set("g1f3", { from: { row: 1, col: 5 }, to: { row: 3, col: 5 } }); // 1. Nf3 -> Resposta: d5
+openingBook.set("c2c4", { from: { row: 1, col: 4 }, to: { row: 3, col: 4 } }); // 1. c4 -> Resposta: e5
+
+// Exemplo de uma segunda jogada
+openingBook.set("e2e4,e7e5,g1f3", { from: { row: 0, col: 1 }, to: { row: 2, col: 2 } }); // Após e4, e5, Nf3 -> Resposta: Nc6
+
+
+// Precisamos de uma forma de registrar o histórico de jogadas
+let moveHistory = [];
 /**
  * Cria uma cópia profunda e correta do tabuleiro, preservando 'undefined'.
  * @param {Array<Array<string>>} board - O tabuleiro a ser copiado.
@@ -153,6 +167,30 @@ function findGreedyMove(allMoves, board) {
 function makeComputerMove() {
     if (gameOver || currentTurn !== 'black') return;
 
+    // ----- NOVO: LÓGICA DO LIVRO DE ABERTURAS -----
+    const historyKey = moveHistory.join(',');
+    console.log("Procurando no livro de aberturas com a chave:", historyKey);
+
+    if (openingBook.has(historyKey)) {
+        const bookMove = openingBook.get(historyKey);
+        const { from, to } = bookMove;
+        const piece = board[from.row][from.col];
+
+        console.log("Jogada encontrada no livro!", bookMove);
+        board[to.row][to.col] = piece;
+        board[from.row][from.col] = undefined;
+        
+        const moveString = `${String.fromCharCode(97 + from.col)}${8 - from.row}${String.fromCharCode(97 + to.col)}${8 - to.row}`;
+        moveHistory.push(moveString);
+        
+        renderBoard();
+        currentTurn = 'white';
+        updateGameMessage("Sua vez (Brancas)");
+        announceCheck();
+        return; // Sai da função, pois já jogou
+    }
+    // ----- FIM DA LÓGICA DO LIVRO -----
+
     const allMoves = generateAllLegalMoves('black', board);
 
     if (allMoves.length === 0) {
@@ -214,6 +252,10 @@ const pieceValues = {
 
 function evaluateBoard(board) {
     let totalScore = 0;
+     // Contador para saber quantas peças menores (não peões/rei/rainha) estão fora da casa inicial
+    let blackDevelopedPieces = 0;
+    let whiteDevelopedPieces = 0;
+
     for (let row = 0; row < 8; row++) {
         for (let col = 0; col < 8; col++) {
             const piece = board[row][col];
@@ -244,20 +286,41 @@ function evaluateBoard(board) {
                         totalScore -= pst[7 - row][col];
                     }
                 }
+                // Contagem de peças desenvolvidas (exemplo simples)
+                
+                if (pieceType === 'n' || pieceType === 'b') {
+                    if (piece === piece.toUpperCase()) { // Peça branca
+                        if (!(row === 7 && (col === 1 || col === 2 || col === 5 || col === 6))) {
+                            whiteDevelopedPieces++;
+                        }
+                    } else { // Peça preta
+                        if (!(row === 0 && (col === 1 || col === 2 || col === 5 || col === 6))) {
+                            blackDevelopedPieces++;
+                        }
+                    }
+                }
             }
         }
     }
-    /* Trecho temporariamente desativado
-    // ***** NOVO: CÁLCULO DE MOBILIDADE *****
-    // Gera movimentos para ambos os jogadores para ver quem tem mais opções
-    const whiteMoves = generateAllLegalMoves('white', board);
-    const blackMoves = generateAllLegalMoves('black', board);
 
-    // Multiplicamos por um valor pequeno. A IA (pretas) ganha pontos por ter mais movimentos.
-    const mobilityScore = (blackMoves.length - whiteMoves.length) * 2; // Bônus de 0.02 peões por movimento extra
-    totalScore += mobilityScore;
-    // ***** FIM DO NOVO CÓDIGO *****  */
+    // ***** NOVO: PENALIDADE PARA RAINHA PRECOCE *****
+    // Se menos de 2 peças menores foram desenvolvidas, penalize movimentos da rainha
+    if (blackDevelopedPieces < 2) {
+        // Se a rainha preta não está em sua casa inicial (d8)
+        if (board[0][3] !== 'q') {
+            totalScore += 50; // Penalidade para a IA (negativo para as pretas)
+        }
+    }
+    // Bônus se o oponente moveu a rainha cedo demais
+    if (whiteDevelopedPieces < 2) {
+        if (board[7][3] !== 'Q') {
+            totalScore -= 50; // Bônus para a IA
+        }
+    }
+    // ***** FIM DO NOVO CÓDIGO *****
+
     return totalScore;
+    
 }
 
 
