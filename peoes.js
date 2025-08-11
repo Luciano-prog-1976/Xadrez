@@ -1,39 +1,39 @@
+// Em peoes.js
+
 function isLegalPawnMove(piece, fromRow, fromCol, toRow, toCol, boardState) {
-    // Determina a direção do movimento com base na cor da peça
     const direction = piece === 'P' ? -1 : 1;
     const pieceAtDestination = boardState[toRow][toCol];
 
-    // --- Verificação de Movimentos ---
-
-    // 1. Movimento de avanço (para uma casa vazia)
+    // --- Movimento de Avanço ---
     if (fromCol === toCol && pieceAtDestination === undefined) {
-        // Movimento de uma casa
+        // Movimento simples de uma casa
         if (toRow === fromRow + direction) {
             return true;
         }
-        // Movimento inicial de duas casas
+        // Movimento duplo inicial
         const isInitialRow = (piece === 'P' && fromRow === 6) || (piece === 'p' && fromRow === 1);
         if (isInitialRow && toRow === fromRow + 2 * direction) {
-            // Verifica se o caminho está livre (a casa diretamente à frente)
+            // Verifica se o caminho está livre
             if (boardState[fromRow + direction][fromCol] === undefined) {
                 return true;
             }
         }
     }
 
-    // 2. Movimento de Captura (diagonal)
+    // --- Movimento de Captura ---
     if (Math.abs(fromCol - toCol) === 1 && toRow === fromRow + direction) {
-        // Captura padrão (deve haver uma peça inimiga no destino)
+        // 1. Captura Padrão (na diagonal, para uma casa com inimigo)
         if (pieceAtDestination !== undefined && adversario(piece, pieceAtDestination)) {
             return true;
         }
-        // Captura en passant (o destino é a casa alvo e está vazia)
-        if (enPassantTarget && toRow === enPassantTarget.row && toCol === enPassantTarget.col) {
+        
+        // 2. Captura En Passant
+        // O movimento deve ser para a casa 'enPassantTarget' E essa casa deve estar vazia.
+        if (enPassantTarget && toRow === enPassantTarget.row && toCol === enPassantTarget.col && pieceAtDestination === undefined) {
             return true;
         }
     }
 
-    // Se nenhuma das condições acima for atendida, o movimento é ilegal
     return false;
 }
 

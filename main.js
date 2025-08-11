@@ -77,28 +77,67 @@ function handlePromotionChoice(piece) {
 }
 
 // Função para completar o movimento após promoção
+// Em main.js
+
 function completeMoveAfterPromotion() {
-    // Alternar turno
-    currentTurn = currentTurn === 'white' ? 'black' : 'white';
+    // ESTA FUNÇÃO AGORA CUIDARÁ DE TODO O FLUXO APÓS A PROMOÇÃO
 
-    // Atualizar mensagem
+    // 1. Alterna o turno para a IA
+    currentTurn = 'black';
+    updateGameMessage("IA (Pretas) está pensando...");
 
-    updateGameMessage(`Turno das ${currentTurn === 'white' ? 'Brancas' : 'Pretas'}`);
+    // 2. Anuncia se o movimento de promoção causou um xeque
+    announceCheck();
 
-    // Verificar xeque
-    const inCheck = announceCheck();
-
-    // Verificar xeque-mate
-    if(isCheckmate(currentTurn, board)){
-        const winner = currentTurn ==='white' ? 'black' : 'white';
-        const winnerName = winner === 'white' ? 'Brancas' : 'Pretas';
-        alert(`Xeque-mate! ${winnerName} vencem!`);
-        updateGameMessage(`${winnerName} vencem!`,'win');
-        gameOver = true;
+    // 3. Verifica se o movimento de promoção resultou em xeque-mate
+    if (isCheckmate(currentTurn, board)) {
+        // Se for mate, não chama a IA, pois o jogo acabou
+        return; 
     }
 
+    // 4. Chama a IA para fazer sua jogada
+    setTimeout(makeComputerMove, 500);
 }
 
+
+function switchTurn() {
+    // Verifica se o jogo acabou ANTES de passar o turno
+    if (isCheckmate(currentTurn === 'white' ? 'black' : 'white', board)) {
+        return; // Jogo acabou, não troca o turno
+    }
+
+    if (currentTurn === 'white') {
+        currentTurn = 'black';
+        updateGameMessage("IA (Pretas) está pensando...");
+        announceCheck();
+        setTimeout(makeComputerMove, 500);
+    } else {
+        currentTurn = 'white';
+        updateGameMessage("Sua vez (Brancas)");
+        announceCheck();
+    }
+}
+
+
+/**
+ * Atualiza a variável global enPassantTarget com base no último movimento.
+ * @param {string} piece - A peça que se moveu.
+ * @param {number} fromRow - A linha de origem.
+ * @param {number} toRow - A linha de destino.
+ * @param {number} toCol - A coluna de destino.
+ */
+function updateEnPassantTarget(piece, fromRow, toRow, toCol) {
+    if (piece.toUpperCase() === 'P' && Math.abs(fromRow - toRow) === 2) {
+        // Se um peão moveu duas casas, a casa 'alvo' é a que ele pulou.
+        enPassantTarget = {
+            row: piece === 'P' ? toRow + 1 : toRow - 1,
+            col: toCol
+        };
+    } else {
+        // Para qualquer outro movimento, a oportunidade de en passant é perdida.
+        enPassantTarget = null;
+    }
+}
 // Função para renderizar o tabuleiro
 function renderBoard() {
     const table = document.querySelector('.chessboard');
@@ -216,15 +255,7 @@ function makeMove(row, col) {
                 board[captureRow][col] = undefined;
             }
 
-            // Atualizar enPassantTarget para movimentos de duas casas
-            if(piece.toUpperCase() === 'P' && Math.abs(fromRow - row) === 2) {
-                enPassantTarget = {
-                    row: piece === 'P' ? row + 1 : row - 1,
-                    col: col
-                };
-            } else {
-                enPassantTarget = null;
-            }
+            updateEnPassantTarget(piece, fromRow, row, col);
               
             // Se a peça movida for o rei, marque que ele se moveu  
             if (piece.toUpperCase() === 'K') {
@@ -270,6 +301,10 @@ function makeMove(row, col) {
                 }
             }
 
+            const moveString = `${String.fromCharCode(97 + fromCol)}${8 - fromRow}${String.fromCharCode(97 + col)}${8 - row}`;
+            moveHistory.push(moveString);
+           
+
             // Remove a seleção da peça
             selectedPiece = null;
 
@@ -284,28 +319,7 @@ function makeMove(row, col) {
         }
             
 
-            // Alterna o turno para a IA
-            currentTurn = 'black';
-            updateGameMessage("IA (Pretas) está pensando...");
-            announceCheck(); // Anuncia se o rei preto está em xeque
-
-            // ***** NOVO: REGISTRAR LANCE NO HISTÓRICO *****
-            const moveString = `${String.fromCharCode(97 + fromCol)}${8 - fromRow}${String.fromCharCode(97 + col)}${8 - row}`;
-            moveHistory.push(moveString);
-            // ***** FIM DO NOVO CÓDIGO *****
-            
-            // Usamos um setTimeout para que a jogada não seja instantânea,
-            // dando uma melhor experiência ao usuário.
-            setTimeout(makeComputerMove, 500); // A IA vai "pensar" por 500ms
-
-            // Verificar xeque-mate no oponente
-            if (isCheckmate(currentTurn, board)) {
-                const winner = currentTurn === 'white' ? 'black' : 'white';
-                const winnerName = winner === 'white' ? 'Brancas':'Pretas';
-                alert(`Xeque-mate! ${winnerName} vencem!`);
-                updateGameMessage(`${winnerName} vencem!`,'win');
-                gameOver = true;
-            } 
+            switchTurn(); 
             
         } else {
             console.log("Movimento inválido para a peça selecionada.");
@@ -398,11 +412,13 @@ function adversario(peca,destino){
 }
 
 
-function isMoveSafe(piece, fromRow, fromCol, toRow, toCol, boardState) {
+function isMoveSafe(piece, fromRow, fromCol, toRow, toCol, boardState, move = {}) {
     // ESTA FUNÇÃO AGORA OPERA NO 'boardState' RECEBIDO, NÃO NO 'board' GLOBAL
 
     // Salva estado original
     const originalDestination = boardState[toRow][toCol];
+    // Se for uma promoção, a peça que aparece no tabuleiro é a peça promovida!
+    const pieceToMove = move.promotion ? move.promotion : piece;
 
     // Executa movimento temporário NO TABULEIRO RECEBIDO
     boardState[toRow][toCol] = piece;
@@ -413,9 +429,11 @@ function isMoveSafe(piece, fromRow, fromCol, toRow, toCol, boardState) {
     const kingPos = findKing(kingColor, boardState); // <-- Passa o tabuleiro para findKing
 
     let isSafe = true;
-    if (kingPos) {
-        // Verifica se o rei está sob ataque NO TABULEIRO RECEBIDO
-        isSafe = !isKingUnderAttack(kingPos.row, kingPos.col, boardState[kingPos.row][kingPos.col], boardState); // <-- Passa o tabuleiro
+    // CRÍTICO: Se o rei não for encontrado (foi capturado na simulação), o lance é ILEGAL.
+    if (!kingPos) {
+        isSafe = false;
+    } else {
+        isSafe = !isKingUnderAttack(kingPos.row, kingPos.col, boardState[kingPos.row][kingPos.col], boardState);
     }
 
     // Restaura estado original NO TABULEIRO RECEBIDO
@@ -446,7 +464,7 @@ function initBoard() {
 }
 
 
-function isLegalMove(piece, fromRow, fromCol, toRow, toCol, boardState) {
+function isLegalMove(piece, fromRow, fromCol, toRow, toCol, boardState, move ={}) {
     // Verifica primeiro as regras básicas da peça
     let basicMoveValid = false;
 
@@ -479,7 +497,7 @@ function isLegalMove(piece, fromRow, fromCol, toRow, toCol, boardState) {
     if (!basicMoveValid) return false;
 
     // Verifica se o movimento não coloca/continua o próprio rei em xeque
-    return isMoveSafe(piece, fromRow, fromCol, toRow, toCol, boardState);
+    return isMoveSafe(piece, fromRow, fromCol, toRow, toCol, boardState, move);
 }
 // Chama a função de inicialização do tabuleiro quando a página carrega
 initBoard();

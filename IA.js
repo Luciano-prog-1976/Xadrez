@@ -125,16 +125,49 @@ function orderMoves(moves, board) {
     // Retorna apenas a lista de movimentos ordenada
     return scoredMoves.map(sm => sm.move);
 }
+
 /**
- * Gera todos os movimentos legais para uma determinada cor.
- * @param {string} color - 'white' ou 'black'.
- * @param {Array<Array<string>>} currentBoard - O estado atual do tabuleiro.
- * @returns {Array<object>} Uma lista de objetos de movimento.
+ * Avalia a segurança do rei, penalizando posições onde o rei está exposto.
+ * @param {number} kingRow - Linha do rei.
+ * @param {number} kingCol - Coluna do rei.
+ * @param {string} kingColor - 'white' ou 'black'.
+ * @param {Array<Array<string>>} board - O tabuleiro.
+ * @returns {number} Uma pontuação de penalidade (sempre 0 ou negativa).
  */
+function evaluateKingSafety(kingRow, kingCol, kingColor, board) {
+    let penalty = 0;
+    const enemyColor = kingColor === 'white' ? 'black' : 'white';
+
+    // Heurística simples: Verifica as 8 casas ao redor do rei.
+    // Reis expostos são um grande problema.
+    const surroundingSquares = [
+        [-1, -1], [-1, 0], [-1, 1],
+        [0, -1],           [0, 1],
+        [1, -1], [1, 0], [1, 1]
+    ];
+
+    for (const move of surroundingSquares) {
+        const row = kingRow + move[0];
+        const col = kingCol + move[1];
+        if (row >= 0 && row < 8 && col >= 0 && col < 8) {
+            // Se uma casa ao redor do rei estiver sob ataque do inimigo,
+            // aplicamos uma penalidade.
+            const kingPiece = kingColor === 'white' ? 'K' : 'k';
+            if (isKingUnderAttack(row, col, kingPiece, board)) {
+                penalty -= 20; // Penalidade significativa por cada casa atacada perto do rei
+            }
+        }
+    }
+
+    return penalty;
+}
+// Em IA.js
+
+// Em IA.js
 function generateAllLegalMoves(color, currentBoard) {
     const legalMoves = [];
-    const playerPieces = (color === 'white') ? 
-        ['P', 'N', 'B', 'R', 'Q', 'K'] : 
+    const playerPieces = (color === 'white') ?
+        ['P', 'N', 'B', 'R', 'Q', 'K'] :
         ['p', 'n', 'b', 'r', 'q', 'k'];
 
     for (let fromRow = 0; fromRow < 8; fromRow++) {
@@ -144,13 +177,31 @@ function generateAllLegalMoves(color, currentBoard) {
             if (piece && playerPieces.includes(piece)) {
                 for (let toRow = 0; toRow < 8; toRow++) {
                     for (let toCol = 0; toCol < 8; toCol++) {
-                        // isLegalMove já deve verificar se o movimento deixa o rei em xeque
-                        if (isLegalMove(piece, fromRow, fromCol, toRow, toCol, currentBoard)) {
-                            legalMoves.push({
-                                piece: piece,
-                                from: { row: fromRow, col: fromCol },
-                                to: { row: toRow, col: toCol }
-                            });
+                        const isPromotion = (piece === 'P' && fromRow === 1 && toRow === 0) ||
+                                            (piece === 'p' && fromRow === 6 && toRow === 7);
+                        
+                        // Gera um movimento base
+                        const move = {
+                            piece: piece,
+                            from: { row: fromRow, col: fromCol },
+                            to: { row: toRow, col: toCol }
+                        };
+                        
+                        // Se for uma promoção, vamos sugerir todas as peças possíveis
+                        if (isPromotion) {
+                            const promotions = color === 'white' ? ['Q', 'R', 'B', 'N'] : ['q', 'r', 'b', 'n'];
+                            for (const promoPiece of promotions) {
+                                // Cria uma cópia do movimento e adiciona a propriedade de promoção
+                                const promoMove = { ...move, promotion: promoPiece };
+                                if (isLegalMove(piece, fromRow, fromCol, toRow, toCol, currentBoard, promoMove)) {
+                                    legalMoves.push(promoMove);
+                                }
+                            }
+                        } else {
+                            // Para movimentos normais, valida da forma padrão
+                            if (isLegalMove(piece, fromRow, fromCol, toRow, toCol, currentBoard, move)) {
+                                legalMoves.push(move);
+                            }
                         }
                     }
                 }
@@ -192,10 +243,11 @@ function findGreedyMove(allMoves, board) {
 
 
 // Em IA.js
+// Em IA.js
 function makeComputerMove() {
     if (gameOver || currentTurn !== 'black') return;
 
-    // ----- NOVO: LÓGICA DO LIVRO DE ABERTURAS -----
+    // ----- LÓGICA DO LIVRO DE ABERTURAS -----
     const historyKey = moveHistory.join(',');
     console.log("Procurando no livro de aberturas com a chave:", historyKey);
 
@@ -208,6 +260,9 @@ function makeComputerMove() {
         board[to.row][to.col] = piece;
         board[from.row][from.col] = undefined;
         
+        // Atualiza o en passant após a jogada do livro
+        updateEnPassantTarget(piece, from.row, to.row, to.col);
+
         const moveString = `${String.fromCharCode(97 + from.col)}${8 - from.row}${String.fromCharCode(97 + to.col)}${8 - to.row}`;
         moveHistory.push(moveString);
         
@@ -218,7 +273,8 @@ function makeComputerMove() {
         return; // Sai da função, pois já jogou
     }
     // ----- FIM DA LÓGICA DO LIVRO -----
-
+    
+    // Se não estiver no livro, a IA "pensa"
     const allMoves = generateAllLegalMoves('black', board);
 
     if (allMoves.length === 0) {
@@ -227,7 +283,7 @@ function makeComputerMove() {
     }
 
     let chosenMove;
-    let depth; // Declaramos 'depth' aqui fora
+    let depth; 
 
     // Roteador de Dificuldade
     switch (aiDifficulty) {
@@ -240,12 +296,12 @@ function makeComputerMove() {
             chosenMove = findGreedyMove(allMoves, board);
             break;
         case 3:
-            depth = 3; // Apenas atribuímos o valor
+            depth = 3;
             console.log(`IA Nível 3 (Minimax, profundidade ${depth}) está jogando...`);
             chosenMove = findBestMoveMinimax(board, depth);
             break;
         case 4:
-            depth = 4; // Apenas atribuímos o valor
+            depth = 4;
             console.log(`IA Nível 4 (Alfa-Beta, profundidade ${depth}) está jogando...`);
             chosenMove = findBestMoveMinimax(board, depth);
             break;
@@ -255,12 +311,24 @@ function makeComputerMove() {
 
     console.log("IA escolheu o movimento:", chosenMove);
 
-    // Executa o movimento escolhido (se não for nulo)
     if (chosenMove) {
-        board[chosenMove.to.row][chosenMove.to.col] = chosenMove.piece;
-        board[chosenMove.from.row][chosenMove.from.col] = undefined;
-
-        // Finaliza o turno da IA
+        const { piece, from, to } = chosenMove;
+        
+        if (chosenMove.promotion) {
+            board[to.row][to.col] = chosenMove.promotion;
+        } else {
+            board[to.row][to.col] = piece;
+        }
+        board[from.row][from.col] = undefined;
+        
+        // ***** LINHA FALTANDO ADICIONADA AQUI *****
+        // Atualiza a variável enPassantTarget após o movimento da IA
+        updateEnPassantTarget(piece, from.row, to.row, to.col);
+        // ***** FIM DA CORREÇÃO *****
+        
+        const moveString = `${String.fromCharCode(97 + from.col)}${8 - from.row}${String.fromCharCode(97 + to.col)}${8 - to.row}`;
+        moveHistory.push(moveString);
+        
         renderBoard();
         currentTurn = 'white';
         updateGameMessage("Sua vez (Brancas)");
@@ -278,26 +346,45 @@ const pieceValues = {
     'P': -100, 'N': -320, 'B': -330, 'R': -500, 'Q': -900, 'K': -20000
 };
 
+
 function evaluateBoard(board) {
     let totalScore = 0;
-     // Contador para saber quantas peças menores (não peões/rei/rainha) estão fora da casa inicial
-    let blackDevelopedPieces = 0;
-    let whiteDevelopedPieces = 0;
 
     for (let row = 0; row < 8; row++) {
         for (let col = 0; col < 8; col++) {
             const piece = board[row][col];
             if (piece) {
-                // 1. Adiciona o valor material da peça
+                // 1. Valor material (como antes)
                 totalScore += pieceValues[piece];
 
-                // 2. Adiciona o bônus posicional
+                // 2. Bônus posicional das PSTs (como antes)
                 const isWhite = piece === piece.toUpperCase();
                 const pieceType = piece.toLowerCase();
-                
                 let pst;
+                
+              
                 switch (pieceType) {
-                    case 'p': pst = pawnPST; break;
+                    case 'p': pst = pawnPST;
+                    // ***** NOVO: BÔNUS PARA PEÕES PASSADOS *****
+                    // Um peão passado é aquele que não tem peões inimigos à sua frente
+                    // na mesma coluna ou em colunas adjacentes.
+                    let isPassed = true;
+                    const opponentPawn = isWhite ? 'p' : 'P';
+
+                    for (let i = row - (isWhite ? 1 : -1); isWhite ? i >= 0 : i < 8; isWhite ? i-- : i++) {
+                        if (board[i][col] === opponentPawn) { isPassed = false; break; }
+                        if (col > 0 && board[i][col - 1] === opponentPawn) { isPassed = false; break; }
+                        if (col < 7 && board[i][col + 1] === opponentPawn) { isPassed = false; break; }
+                    }
+                    if (isPassed) {
+                        const rank = isWhite ? 7 - row : row;
+                    // O bônus aumenta exponencialmente à medida que o peão avança
+                        const bonus = rank * rank * 5;
+                        if (isWhite) totalScore += bonus;
+                        else totalScore -= bonus;
+                    }
+                    // ***** FIM DO NOVO CÓDIGO *****
+                    break;
                     case 'n': pst = knightPST; break;
                     case 'b': pst = bishopPST; break;
                     case 'r': pst = rookPST; break;
@@ -307,48 +394,60 @@ function evaluateBoard(board) {
 
                 if (pst) {
                     if (isWhite) {
-                        // Para as brancas, usamos a tabela como está
                         totalScore += pst[row][col];
                     } else {
-                        // Para as pretas, invertemos a linha para usar a mesma tabela
                         totalScore -= pst[7 - row][col];
                     }
                 }
-                // Contagem de peças desenvolvidas (exemplo simples)
-                
-                if (pieceType === 'n' || pieceType === 'b') {
-                    if (piece === piece.toUpperCase()) { // Peça branca
-                        if (!(row === 7 && (col === 1 || col === 2 || col === 5 || col === 6))) {
-                            whiteDevelopedPieces++;
+
+                // 3. NOVAS HEURÍSTICAS ESTRATÉGICAS
+
+                // Bônus para torres em colunas abertas/semi-abertas
+                if (pieceType === 'r') {
+                    let friendlyPawns = 0;
+                    let enemyPawns = 0;
+                    for (let i = 0; i < 8; i++) {
+                        const p = board[i][col];
+                        if (p && p.toLowerCase() === 'p') {
+                            if (p === piece.toUpperCase()) friendlyPawns++;
+                            else enemyPawns++;
                         }
-                    } else { // Peça preta
-                        if (!(row === 0 && (col === 1 || col === 2 || col === 5 || col === 6))) {
-                            blackDevelopedPieces++;
-                        }
+                    }
+                    if (friendlyPawns === 0) {
+                        totalScore += (isWhite ? 10 : -10); // Bônus para coluna semi-aberta
+                    }
+                    if (enemyPawns === 0) {
+                        totalScore += (isWhite ? 15 : -15); // Bônus extra para coluna aberta
                     }
                 }
             }
         }
     }
 
-    // ***** NOVO: PENALIDADE PARA RAINHA PRECOCE *****
-    // Se menos de 2 peças menores foram desenvolvidas, penalize movimentos da rainha
-    if (blackDevelopedPieces < 2) {
-        // Se a rainha preta não está em sua casa inicial (d8)
-        if (board[0][3] !== 'q') {
-            totalScore += 50; // Penalidade para a IA (negativo para as pretas)
-        }
+    // Penalidade por não desenvolver peças (após o lance 8)
+    if (moveHistory.length > 8) {
+        if (board[7][1] === 'N') totalScore += 15; // Cavalo branco em b1 não moveu
+        if (board[7][6] === 'N') totalScore += 15; // Cavalo branco em g1 não moveu
+        if (board[7][2] === 'B') totalScore += 15; // Bispo branco em c1 não moveu
+        if (board[7][5] === 'B') totalScore += 15; // Bispo branco em f1 não moveu
+        
+        if (board[0][1] === 'n') totalScore -= 15; // Cavalo preto em b8 não moveu
+        if (board[0][6] === 'n') totalScore -= 15; // Cavalo preto em g8 não moveu
+        if (board[0][2] === 'b') totalScore -= 15; // Bispo preto em c8 não moveu
+        if (board[0][5] === 'b') totalScore -= 15; // Bispo preto em f8 não moveu
     }
-    // Bônus se o oponente moveu a rainha cedo demais
-    if (whiteDevelopedPieces < 2) {
-        if (board[7][3] !== 'Q') {
-            totalScore -= 50; // Bônus para a IA
-        }
-    }
-    // ***** FIM DO NOVO CÓDIGO *****
 
-    return totalScore;
+    // Penalidade por rei exposto
+    const whiteKingPos = findKing('white', board);
+    const blackKingPos = findKing('black', board);
+    if (whiteKingPos) {
+        totalScore += evaluateKingSafety(whiteKingPos.row, whiteKingPos.col, 'white', board);
+    }
+    if (blackKingPos) {
+        totalScore += evaluateKingSafety(blackKingPos.row, blackKingPos.col, 'black', board);
+    }
     
+    return totalScore;
 }
 
 
