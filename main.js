@@ -20,6 +20,10 @@ let enPassantTarget = null;
 // dificuldade da IA
 let aiDifficulty = 1; // Nível padrão é 1
 
+// variáveis de roque
+let whiteHasCastled = false;
+let blackHasCastled = false;
+
 // Adicione este listener para atualizar a dificuldade
 document.addEventListener('DOMContentLoaded', () => {
     const difficultyRadios = document.querySelectorAll('input[name="difficulty"]');
@@ -101,20 +105,16 @@ function completeMoveAfterPromotion() {
 
 
 function switchTurn() {
-    // Verifica se o jogo acabou ANTES de passar o turno
-    if (isCheckmate(currentTurn === 'white' ? 'black' : 'white', board)) {
-        return; // Jogo acabou, não troca o turno
-    }
+    
+    if(gameOver) return; // Se o jogo acabou, não faz nada.
 
     if (currentTurn === 'white') {
         currentTurn = 'black';
         updateGameMessage("IA (Pretas) está pensando...");
-        announceCheck();
         setTimeout(makeComputerMove, 500);
     } else {
         currentTurn = 'white';
         updateGameMessage("Sua vez (Brancas)");
-        announceCheck();
     }
 }
 
@@ -213,6 +213,8 @@ let gameOver = false;
 
 function makeMove(row, col) {
     if (gameOver || promotionPending) return; // nenhum movimento é permitido
+     
+    ply++; // variável ply (meio lance) implementada para contagem de lances
 
     // Se já tem uma peça selecionada
     if (selectedPiece !== null) {
@@ -276,6 +278,12 @@ function makeMove(row, col) {
             // Se for um movimento de roque (o rei se move duas casas na horizontal)
             if (piece.toUpperCase() === 'K' && Math.abs(col - fromCol) === 2) {
                 // Roque curto: o rei se move para a direita (col destino maior que a origem)
+                if (piece === 'K') {
+                    whiteHasCastled = true;
+                } else {
+                     blackHasCastled = true;
+                    }
+
                 if (col > fromCol) {
                     // A torre na extrema direita (geralmente na coluna 7) deve ir para a casa imediatamente à esquerda do novo rei
                     board[fromRow][fromCol + 1] = board[fromRow][7];
@@ -317,7 +325,11 @@ function makeMove(row, col) {
             showPromotionModal(piece === 'P' ? 'white' : 'black');
             return; // Pausar o fluxo até a escolha da promoção
         }
-            
+            const opponentColor = currentTurn === 'white' ? 'black' : 'white';
+            announceCheck(opponentColor); // Anuncia xeque para o oponente
+            if(isCheckmate(opponentColor, board)){ // Verifica se foi xeque-mate
+                return; // Encerra o jogo
+            }
 
             switchTurn(); 
             
@@ -385,7 +397,8 @@ function updateGameMessage(message, type = '') {
 }
 
 // Função para verificar e anunciar xeque
-function announceCheck() {
+function announceCheck(color) {
+    if(gameOver) return //Se o jogo acabou, não faz nada;
     const opponentColor = currentTurn; // Quem acabou de jogar pode ter colocado o rei adversário em xeque
     const kingPos = findKing(opponentColor, board);
     
