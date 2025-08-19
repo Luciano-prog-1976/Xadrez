@@ -293,7 +293,7 @@ function makeMove(row, col) {
                     if (piece === 'K') {
                         whiteRookMovedRight = true;
                     } else {
-                        blackRookMovedLeft = true;
+                        blackRookMovedRight = true;
                     }
                 } else { // Roque longo: o rei se move para a esquerda
                     // A torre na extrema esquerda (geralmente na coluna 0) deve ir para a casa imediatamente à direita do novo rei
@@ -304,7 +304,7 @@ function makeMove(row, col) {
                     if (piece === 'K') {
                         whiteRookMovedLeft = true;
                     } else {
-                        blackRookMovedRight = true;
+                        blackRookMovedLeft = true;
                     }
                 }
             }

@@ -396,21 +396,27 @@ function makeComputerMove() {
     if (chosenMove) {
         const { piece, from, to } = chosenMove;
         
-        if (chosenMove.promotion) {
-            board[to.row][to.col] = chosenMove.promotion;
-        } else {
-            board[to.row][to.col] = piece;
-        }
+        // Move a peça principal (rei, peão, etc.)
+        board[to.row][to.col] = chosenMove.promotion ? chosenMove.promotion : piece;
         board[from.row][from.col] = undefined;
 
+        // ***** CORREÇÃO PRINCIPAL ADICIONADA AQUI *****
+        // Se a jogada foi um roque, precisamos mover a torre também.
         if (piece.toUpperCase() === 'K' && Math.abs(to.col - from.col) === 2) {
-        // A IA (pretas) fez o roque
-             blackHasCastled = true;
+            blackHasCastled = true; // A flag que já tínhamos
+            
+            // Verifica se foi roque curto (rei move para a direita, coluna 6)
+            if (to.col === 6) { 
+                board[from.row][5] = board[from.row][7]; // Move a torre de h8 para f8
+                board[from.row][7] = undefined;
+            } else { // Senão, foi roque longo (rei move para a esquerda, coluna 2)
+                board[from.row][3] = board[from.row][0]; // Move a torre de a8 para d8
+                board[from.row][0] = undefined;
+            }
         }
-        
-        // Atualiza a variável enPassantTarget após o movimento da IA
+        // ***** FIM DA CORREÇÃO *****
+
         updateEnPassantTarget(piece, from.row, to.row, to.col);
-        
         
         const moveString = `${String.fromCharCode(97 + from.col)}${8 - from.row}${String.fromCharCode(97 + to.col)}${8 - to.row}`;
         moveHistory.push(moveString);
@@ -418,7 +424,12 @@ function makeComputerMove() {
         renderBoard();
         currentTurn = 'white';
         updateGameMessage("Sua vez (Brancas)");
-        announceCheck();
+        
+        const opponentColor = currentTurn === 'white' ? 'black' : 'white';
+        announceCheck(opponentColor);
+        if (isCheckmate(opponentColor, board)) {
+            return;
+        }
     } else {
         console.error("A IA não conseguiu escolher um movimento!");
     }
