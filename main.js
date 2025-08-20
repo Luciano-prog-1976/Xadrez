@@ -245,9 +245,17 @@ function makeMove(row, col) {
         
         // Tenta fazer o movimento
         if (isLegalMove(piece, fromRow, fromCol, row, col, board)) {
-            // Realiza o movimento
+            const originalDestinationPiece = board[row][col]; // Guarde a peça que estava lá
             board[row][col] = piece;
             board[fromRow][fromCol] = undefined;
+            const capturedPiece = originalDestinationPiece; // A peça capturada
+
+            // ***** NOVO: ATUALIZA FLAGS SE A TORRE FOR CAPTURADA *****
+            if (capturedPiece === 'R') {
+                if (row === 7 && col === 0) whiteRookMovedLeft = true; //[cite: 732]
+                if (row === 7 && col === 7) whiteRookMovedRight = true; //[cite: 732]
+            }
+            // ***** FIM DA ATUALIZAÇÃO *****
 
             // Verificar captura en passant
 

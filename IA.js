@@ -71,6 +71,10 @@ const kingPST = [ // Abertura e Meio-jogo
 ];
 
 
+
+// [profundidade][índice] -> armazena até 2 "killer moves" por profundidade
+const killerMoves = Array(10).fill(null).map(() => [null, null]);
+
 const openingBook = new Map();
 
 // --- LINHA PRINCIPAL DA ABERTURA RUY LOPEZ (VARIANTE MORPHY) ---
@@ -131,6 +135,14 @@ function deepCopyBoard(board) {
 }
 
 
+function countRepetitionsInLine(hash, line) {
+    let c = 0;
+    for (const h of line) { // [cite: 646]
+        if (h === hash) c++;
+    }
+    return c; // [cite: 647]
+}
+
 /**
  * Ordena os movimentos para otimizar a poda Alfa-Beta.
  * A heurística mais simples e eficaz é verificar capturas primeiro.
@@ -138,25 +150,34 @@ function deepCopyBoard(board) {
  * @param {Array<Array<string>>} board - O tabuleiro para verificar se um lance é captura.
  * @returns {Array<object>} A lista de movimentos ordenada.
  */
-function orderMoves(moves, board) {
+// Em IA.js
+function orderMoves(moves, board, depth) { // Adiciona 'depth' como parâmetro
     const scoredMoves = moves.map(move => {
         let score = 0;
         const targetPiece = board[move.to.row][move.to.col];
 
-        // Se o movimento é uma captura, damos a ele uma pontuação alta
-        if (targetPiece !== undefined) {
-            // Técnica MVV-LVA (Most Valuable Victim - Least Valuable Attacker) simplificada
-            // Damos mais pontos por capturar peças de maior valor.
+        if (targetPiece !== undefined) { // É uma captura
             score = 10 * Math.abs(pieceValues[targetPiece]) - Math.abs(pieceValues[move.piece]);
+        } else { // Não é captura, vamos ver se é um "killer move"
+            if (killerMoves[depth][0] && areMovesEqual(move, killerMoves[depth][0])) {
+                score = 90; // Prioridade alta para o primeiro killer
+            } else if (killerMoves[depth][1] && areMovesEqual(move, killerMoves[depth][1])) {
+                score = 80; // Prioridade um pouco menor para o segundo
+            }
         }
         return { move, score };
     });
 
-    // Ordena os movimentos em ordem decrescente de pontuação
     scoredMoves.sort((a, b) => b.score - a.score);
-
-    // Retorna apenas a lista de movimentos ordenada
     return scoredMoves.map(sm => sm.move);
+}
+
+// Nova função auxiliar para comparar objetos de movimento
+function areMovesEqual(move1, move2) {
+    return move1.from.row === move2.from.row &&
+           move1.from.col === move2.from.col &&
+           move1.to.row === move2.to.row &&
+           move1.to.col === move2.to.col;
 }
 
 /**
@@ -197,51 +218,99 @@ function evaluateKingSafety(kingRow, kingCol, kingColor, board) {
 // Em IA.js
 
 // Em IA.js
+// Em IA.js
+
 function generateAllLegalMoves(color, currentBoard) {
     const legalMoves = [];
-    const playerPieces = (color === 'white') ?
-        ['P', 'N', 'B', 'R', 'Q', 'K'] :
-        ['p', 'n', 'b', 'r', 'q', 'k'];
+    const playerPieces = (color === 'white') ? ['P', 'N', 'B', 'R', 'Q', 'K'] : ['p', 'n', 'b', 'r', 'q', 'k'];
 
-    for (let fromRow = 0; fromRow < 8; fromRow++) {
-        for (let fromCol = 0; fromCol < 8; fromCol++) {
-            const piece = currentBoard[fromRow][fromCol];
-
+    for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+            const piece = currentBoard[r][c];
             if (piece && playerPieces.includes(piece)) {
-                for (let toRow = 0; toRow < 8; toRow++) {
-                    for (let toCol = 0; toCol < 8; toCol++) {
-                        const isPromotion = (piece === 'P' && fromRow === 1 && toRow === 0) ||
-                                            (piece === 'p' && fromRow === 6 && toRow === 7);
-                        
-                        // Gera um movimento base
-                        const move = {
-                            piece: piece,
-                            from: { row: fromRow, col: fromCol },
-                            to: { row: toRow, col: toCol }
-                        };
-                        
-                        // Se for uma promoção, vamos sugerir todas as peças possíveis
-                        if (isPromotion) {
-                            const promotions = color === 'white' ? ['Q', 'R', 'B', 'N'] : ['q', 'r', 'b', 'n'];
-                            for (const promoPiece of promotions) {
-                                // Cria uma cópia do movimento e adiciona a propriedade de promoção
-                                const promoMove = { ...move, promotion: promoPiece };
-                                if (isLegalMove(piece, fromRow, fromCol, toRow, toCol, currentBoard, promoMove)) {
-                                    legalMoves.push(promoMove);
-                                }
-                            }
-                        } else {
-                            // Para movimentos normais, valida da forma padrão
-                            if (isLegalMove(piece, fromRow, fromCol, toRow, toCol, currentBoard, move)) {
-                                legalMoves.push(move);
-                            }
-                        }
-                    }
-                }
+                // Em vez de um loop 8x8 aqui, vamos gerar movimentos específicos
+                const movesForPiece = getMovesForPiece(piece, r, c, currentBoard);
+                legalMoves.push(...movesForPiece);
             }
         }
     }
     return legalMoves;
+}
+
+// NOVA FUNÇÃO AUXILIAR: Gera lances para uma peça específica
+function getMovesForPiece(piece, r, c, board) {
+    const moves = [];
+    const pieceType = piece.toLowerCase();
+
+    const generate = (promoPiece = null) => {
+        // Gera o objeto de movimento, incluindo promoção se houver
+        return (toRow, toCol) => {
+            const move = { piece, from: { row: r, col: c }, to: { row: toRow, col: toCol } };
+            if (promoPiece) move.promotion = promoPiece;
+
+            // A validação final de segurança continua essencial
+            if (isLegalMove(piece, r, c, toRow, toCol, board, move)) {
+                moves.push(move);
+            }
+        };
+    };
+
+    // Lógica de geração específica por peça
+    if (pieceType === 'p') {
+        const dir = (piece === 'P') ? -1 : 1;
+        const startRow = (piece === 'P') ? 6 : 1;
+        const promotionRow = (piece === 'P') ? 0 : 7;
+        const promotions = (piece === 'P') ? ['Q', 'R', 'B', 'N'] : ['q', 'r', 'b', 'n'];
+
+        // Avanço de uma casa
+        if (board[r + dir] && board[r + dir][c] === undefined) {
+            if (r + dir === promotionRow) promotions.forEach(p => generate(p)(r + dir, c));
+            else generate()(r + dir, c);
+        }
+        // Avanço duplo
+        if (r === startRow && board[r + dir][c] === undefined && board[r + 2 * dir][c] === undefined) {
+            generate()(r + 2 * dir, c);
+        }
+        // Capturas
+        [-1, 1].forEach(colOffset => {
+            if (board[r + dir] && board[r + dir][c + colOffset] !== undefined) {
+                if (r + dir === promotionRow) promotions.forEach(p => generate(p)(r + dir, c + colOffset));
+                else generate()(r + dir, c + colOffset);
+            }
+            // En Passant
+            if (enPassantTarget && r + dir === enPassantTarget.row && c + colOffset === enPassantTarget.col) {
+                generate()(r + dir, c + colOffset);
+            }
+        });
+    } else if (pieceType === 'r' || pieceType === 'q' || pieceType === 'b' || pieceType === 'k') {
+        const directions = {
+            'r': [[-1, 0], [1, 0], [0, -1], [0, 1]],
+            'b': [[-1, -1], [-1, 1], [1, -1], [1, 1]],
+            'q': [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [-1, 1], [1, -1], [1, 1]],
+            'k': [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [-1, 1], [1, -1], [1, 1]]
+        };
+        const isSliding = pieceType !== 'k';
+
+        directions[pieceType].forEach(dir => {
+            let cr = r + dir[0], cc = c + dir[1];
+            while (cr >= 0 && cr < 8 && cc >= 0 && cc < 8) {
+                generate()(cr, cc);
+                if (board[cr][cc] !== undefined) break; // Para peças deslizantes, pare se encontrar outra peça
+                if (!isSliding) break; // Para o rei, só anda uma casa
+                cr += dir[0];
+                cc += dir[1];
+            }
+        });
+        // Lógica de Roque para o Rei
+        if(pieceType === 'k') generate()(r, c+2), generate()(r, c-2);
+    } else if (pieceType === 'n') {
+        const knightMoves = [[-2, -1], [-2, 1], [2, -1], [2, 1], [-1, -2], [-1, 2], [1, -2], [1, 2]];
+        knightMoves.forEach(m => {
+            const tr = r + m[0], tc = c + m[1];
+            if (tr >= 0 && tr < 8 && tc >= 0 && tc < 8) generate()(tr, tc);
+        });
+    }
+    return moves;
 }
 
 
@@ -283,7 +352,7 @@ function makeComputerMove() {
     if (gameOver || currentTurn !== 'black') return;
     
     ply++; // variável ply (meio lance) implementada para contagem de lances
-    // Em IA.js, dentro da função makeComputerMove
+   
 
     // ----- LÓGICA DO LIVRO DE ABERTURAS (VERSÃO ATUALIZADA) -----
     const historyKey = moveHistory.join(',');
@@ -366,6 +435,19 @@ function makeComputerMove() {
 
     let chosenMove;
     let depth; 
+    const maxDepth = aiDifficulty; // Usamos o nível de dificuldade como profundidade máxima
+    console.log(`IA Nível ${maxDepth} (Alfa-Beta) está jogando...`);
+
+    // Loop de aprofundamento iterativo
+    for (let currentDepth = 1; currentDepth <= maxDepth; currentDepth++) {
+        const bestMoveForDepth = findBestMoveMinimax(board, currentDepth);
+        if (bestMoveForDepth) {
+            chosenMove = bestMoveForDepth; // Guarda o melhor lance encontrado nesta profundidade
+        }
+        console.log(`Profundidade ${currentDepth} concluída. Melhor lance até agora:`, chosenMove);
+    }
+
+    console.log("IA escolheu o movimento final:", chosenMove);
 
     // Roteador de Dificuldade
     switch (aiDifficulty) {
@@ -395,6 +477,15 @@ function makeComputerMove() {
 
     if (chosenMove) {
         const { piece, from, to } = chosenMove;
+        const capturedPiece = board[to.row][to.col]; // Guarde a peça antes de sobrescrevê-la
+        // ... (código que executa o movimento) ...
+
+        // ***** NOVO: ATUALIZA FLAGS SE A TORRE FOR CAPTURADA *****
+        if (capturedPiece === 'R') { // A IA (preta) capturou uma torre branca
+            if (to.row === 7 && to.col === 0) whiteRookMovedLeft = true;// [cite: 732]
+            if (to.row === 7 && to.col === 7) whiteRookMovedRight = true;// [cite: 732]
+        }
+        // ***** FIM DA ATUALIZAÇÃO *****
         
         // Move a peça principal (rei, peão, etc.)
         board[to.row][to.col] = chosenMove.promotion ? chosenMove.promotion : piece;
@@ -482,7 +573,7 @@ function findBestMoveMinimax(board, depth) {
     let bestMoves = [];
     let allMoves = generateAllLegalMoves('black', board);
     // A ordenação de lances continua sendo crucial para a performance do minimax no meio-jogo
-    allMoves = orderMoves(allMoves, board);
+    allMoves = orderMoves(allMoves, board, depth);
 
     const gamePhase = getGamePhase(board);
 
@@ -538,7 +629,7 @@ function findBestMoveMinimax(board, depth) {
             tempBoard[move.from.row][move.from.col] = undefined;
             
             // A pontuação tática agora é apenas um "desempate"
-            const tacticalScore = minimax(tempBoard, depth - 1, -Infinity, Infinity, false) / 10;
+            const tacticalScore = minimax(tempBoard, depth - 1, -Infinity, Infinity, false, []) / 10;
             const finalScore = openingScore + tacticalScore;
 
             if (finalScore > bestScore) {
@@ -555,7 +646,7 @@ function findBestMoveMinimax(board, depth) {
             const tempBoard = deepCopyBoard(board);
             tempBoard[move.to.row][move.to.col] = move.promotion ? move.promotion : move.piece;
             tempBoard[move.from.row][move.from.col] = undefined;
-            let score = minimax(tempBoard, depth - 1, -Infinity, Infinity, false);
+            let score = minimax(tempBoard, depth - 1, -Infinity, Infinity, false, []);
 
             if (score > bestScore) {
                 bestScore = score;
@@ -575,11 +666,18 @@ function findBestMoveMinimax(board, depth) {
 
 
 
-function minimax(board, depth, alpha, beta, isMaximizingPlayer) {
+function minimax(board, depth, alpha, beta, isMaximizingPlayer, hashLine = []) {
     const hash = computeHash(board);
     const color = isMaximizingPlayer ? 'black' : 'white';
+
+    // VERIFICAÇÃO ANTI-REPETIÇÃO
+    const reps = countRepetitionsInLine(hash, hashLine);
+    if (reps >= 2) { // Se já vimos esta posição 2 vezes na simulação... [cite: 649]
+        return 0; // ...consideramos empate para evitar um terceiro movimento repetido. [cite: 650]
+    }
+
     let   allMoves = generateAllLegalMoves(color, board);
-    allMoves = orderMoves(allMoves, board);
+    allMoves = orderMoves(allMoves, board, depth);
 
     // 1. VERIFICA NA TABELA ANTES DE CALCULAR
     if (transpositionTable.has(hash) && transpositionTable.get(hash).depth >= depth) {
@@ -587,7 +685,8 @@ function minimax(board, depth, alpha, beta, isMaximizingPlayer) {
     }
 
     if (depth === 0) {
-        return evaluateBoard(board);
+        // Em vez de parar, iniciamos uma busca mais limitada apenas por capturas
+        return quiescence(board, alpha, beta, isMaximizingPlayer)
     }
 
     // CONDIÇÃO DE PARADA CORRIGIDA
@@ -602,7 +701,19 @@ function minimax(board, depth, alpha, beta, isMaximizingPlayer) {
     }
 
     if (depth === 0) {
-        return evaluateBoard(board);
+       // Em vez de parar, iniciamos uma busca mais limitada apenas por capturas
+        return quiescence(board, alpha, beta, isMaximizingPlayer)
+    }
+
+    // ***** NOVO: EXTENSÃO EM XEQUE *****
+    const kingPos = findKing(color, board);
+    if (kingPos && isKingUnderAttack(kingPos.row, kingPos.col, board[kingPos.row][kingPos.col], board)) {
+        depth++; // Se estamos em xeque, pensamos um nível a mais de profundidade.
+    }
+    // ***** FIM DA EXTENSÃO *****
+
+    if (depth === 0) {
+        return quiescence(board, alpha, beta, isMaximizingPlayer);
     }
 
     if (isMaximizingPlayer) {
@@ -611,11 +722,18 @@ function minimax(board, depth, alpha, beta, isMaximizingPlayer) {
             const tempBoard = deepCopyBoard(board);
             tempBoard[move.to.row][move.to.col] = move.piece;
             tempBoard[move.from.row][move.from.col] = undefined;
-            const score = minimax(tempBoard, depth - 1, alpha, beta, false);
+            const nextLine = [...hashLine, hash]; // Cria a nova linha de histórico
+            const score = minimax(tempBoard, depth - 1, alpha, beta, false, nextLine);
             maxScore = Math.max(maxScore, score);
             alpha = Math.max(alpha, score);
             if (beta <= alpha) {
-                break;
+                // Se este lance causou uma poda e não é uma captura, é um "killer move"
+                if (!isCaptureMove(move, board)) {
+                 // Salva o killer move
+                    killerMoves[depth][1] = killerMoves[depth][0];
+                    killerMoves[depth][0] = move;
+                }
+                break; // Poda!
             }
         }
         transpositionTable.set(hash, { depth: depth, score: maxScore });
@@ -626,11 +744,18 @@ function minimax(board, depth, alpha, beta, isMaximizingPlayer) {
             const tempBoard = deepCopyBoard(board);
             tempBoard[move.to.row][move.to.col] = move.piece;
             tempBoard[move.from.row][move.from.col] = undefined;
-            const score = minimax(tempBoard, depth - 1, alpha, beta, true);
+            const nextLine =[...hashLine, hash];
+            const score = minimax(tempBoard, depth - 1, alpha, beta, true, nextLine);
             minScore = Math.min(minScore, score);
             beta = Math.min(beta, score);
             if (beta <= alpha) {
-                break;
+                // Se este lance causou uma poda e não é uma captura, é um "killer move"
+                if (!isCaptureMove(move, board)) {
+                 // Salva o killer move
+                    killerMoves[depth][1] = killerMoves[depth][0];
+                    killerMoves[depth][0] = move;
+                }
+                break; // Poda!
             }
         }
         transpositionTable.set(hash, { depth: depth, score: minScore });
@@ -684,4 +809,45 @@ function computeHash(board) {
         hash ^= turnKey;
     }
     return hash;
+}
+
+// Em IA.js
+
+function isCaptureMove(move, board) {
+    return board[move.to.row][move.to.col] !== undefined; // Uma captura mira uma casa ocupada
+}
+
+function quiescence(board, alpha, beta, isMaximizingPlayer) {
+    let standPat = evaluateBoard(board); // Avaliação estática da posição atual [cite: 675]
+
+    if (isMaximizingPlayer) {
+        if (standPat >= beta) return beta;
+        if (standPat > alpha) alpha = standPat; //[cite: 676]
+    } else {
+        if (standPat <= alpha) return alpha;
+        if (standPat < beta) beta = standPat;// [cite: 677]
+    }
+
+    const color = isMaximizingPlayer ? 'black' : 'white';
+    // Gera apenas os movimentos de captura para explorar
+    let captureMoves = generateAllLegalMoves(color, board).filter(m => isCaptureMove(m, board));
+    captureMoves = orderMoves(captureMoves, board, 0); // Ordena as capturas para máxima eficiência
+
+    for (const move of captureMoves) {
+        const temp = deepCopyBoard(board);
+        temp[move.to.row][move.to.col] = move.promotion ? move.promotion : move.piece;
+        temp[move.from.row][move.from.col] = undefined;
+
+        // Chama a si mesma, não o minimax
+        const score = quiescence(temp, alpha, beta, !isMaximizingPlayer);
+
+        if (isMaximizingPlayer) {
+            if (score > alpha) alpha = score;
+            if (alpha >= beta) return beta;// [cite: 682]
+        } else {
+            if (score < beta) beta = score;
+            if (alpha >= beta) return alpha; //[cite: 683]
+        }
+    }
+    return isMaximizingPlayer ? alpha : beta; //[cite: 684]
 }
