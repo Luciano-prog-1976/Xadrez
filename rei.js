@@ -232,9 +232,9 @@ function isAttackedByKing(kingRow, kingCol, boardState) {
 
 
 
-// Mude a assinatura da função para aceitar 'boardState'
-function isCheckmate(color, boardState) { 
-    // Usa o boardState recebido para todas as verificações internas
+
+// Mude a assinatura da função para aceitar 'isSimulation'
+function isCheckmate(color, boardState, isSimulation = false) { 
     const kingPos = findKing(color, boardState); 
     if (!kingPos) {
         return false;
@@ -251,10 +251,13 @@ function isCheckmate(color, boardState) {
     }
 
     // Se chegou aqui, é mate.
-    const winner = color === 'white' ? 'black' : 'white';
-    const winnerName = winner === 'white' ? 'Brancas' : 'Pretas';
-    updateGameMessage(`${winnerName} vencem por Xeque-mate!`, 'win');
-    gameOver = true;
+    // SÓ ENCERRA O JOGO SE NÃO FOR UMA SIMULAÇÃO
+    if (!isSimulation) {
+        const winner = color === 'white' ? 'black' : 'white';
+        const winnerName = winner === 'white' ? 'Brancas' : 'Pretas';
+        updateGameMessage(`${winnerName} vencem por Xeque-mate!`, 'win');
+        gameOver = true;
+    }
 
     return true;
 }

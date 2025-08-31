@@ -517,10 +517,11 @@ function makeComputerMove() {
         updateGameMessage("Sua vez (Brancas)");
         
         const opponentColor = currentTurn === 'white' ? 'black' : 'white';
-        announceCheck(opponentColor);
+        
         if (isCheckmate(opponentColor, board)) {
             return;
         }
+        announceCheck(opponentColor);
     } else {
         console.error("A IA não conseguiu escolher um movimento!");
     }
@@ -536,25 +537,76 @@ const pieceValues = {
 
 
 
+// Em IA.js
+
+// ===================================================================
+// ==           BLOCO DE AVALIAÇÃO ESTRATÉGICA AVANÇADA             ==
+// ===================================================================
+
+// Tabela de posição para o Rei no FINAL do jogo (Rei ativo)
+const kingPSTEndgame = [
+    [-50,-40,-30,-20,-20,-30,-40,-50], [-30,-20,-10,  0,  0,-10,-20,-30],
+    [-30,-10, 20, 30, 30, 20,-10,-30], [-30,-10, 30, 40, 40, 30,-10,-30],
+    [-30,-10, 30, 40, 40, 30,-10,-30], [-30,-10, 20, 30, 30, 20,-10,-30],
+    [-30,-30,  0,  0,  0,  0,-30,-30], [-50,-30,-30,-30,-30,-30,-30,-50]
+];
+
+/**
+ * FUNÇÃO AUXILIAR PRINCIPAL
+ * Gera um mapa de ataque para um jogador, mostrando todas as casas que ele ataca.
+ * Retorna um Map onde a chave é "linha,coluna" e o valor é o número de atacantes.
+ */
+function generateAttackMap(board, color) {
+    const attackMap = new Map();
+    const allMoves = generateAllLegalMoves(color, board);
+
+    for (const move of allMoves) {
+        // Ignoramos movimentos de avanço de peão, pois eles não "atacam" a casa vazia.
+        const pieceType = move.piece.toLowerCase();
+        if (pieceType === 'p' && move.to.col === move.from.col) {
+            continue;
+        }
+
+        const key = `${move.to.row},${move.to.col}`;
+        attackMap.set(key, (attackMap.get(key) || 0) + 1);
+    }
+    return attackMap;
+}
+
+
+/**
+ * O CÉREBRO FINAL DA IA
+ * Esta função avalia a posição com base em múltiplos fatores estratégicos.
+ */
 function evaluateBoard(board) {
     let totalScore = 0;
+    const gamePhase = getGamePhase(board);
 
+    // Gera os mapas de ataque uma única vez para serem usados por várias heurísticas
+    const whiteAttackMap = generateAttackMap(board, 'white');
+    const blackAttackMap = generateAttackMap(board, 'black');
+
+    // --- AVALIAÇÃO BASE (MATERIAL + POSIÇÃO ESTÁTICA) ---
     for (let row = 0; row < 8; row++) {
         for (let col = 0; col < 8; col++) {
             const piece = board[row][col];
             if (piece) {
-                // FASE 1: Material e Posição (PST) - Continua igual
                 totalScore += pieceValues[piece];
                 const isWhite = piece === piece.toUpperCase();
                 const pieceType = piece.toLowerCase();
                 let pst;
-                switch (pieceType) {
-                    case 'p': pst = pawnPST; break;
-                    case 'n': pst = knightPST; break;
-                    case 'b': pst = bishopPST; break;
-                    case 'r': pst = rookPST; break;
-                    case 'q': pst = queenPST; break;
-                    case 'k': pst = kingPST; break;
+
+                if (pieceType === 'k' && gamePhase === 'endgame') {
+                    pst = kingPSTEndgame;
+                } else {
+                    switch (pieceType) {
+                        case 'p': pst = pawnPST; break;
+                        case 'n': pst = knightPST; break;
+                        case 'b': pst = bishopPST; break;
+                        case 'r': pst = rookPST; break;
+                        case 'q': pst = queenPST; break;
+                        case 'k': pst = kingPST; break;
+                    }
                 }
                 if (pst) {
                     if (isWhite) totalScore += pst[row][col];
@@ -563,22 +615,71 @@ function evaluateBoard(board) {
             }
         }
     }
+
+    // --- HEURÍSTICAS DE ATAQUE E ESTRATÉGIA ---
+    const whiteKingPos = findKing('white', board);
+    const blackKingPos = findKing('black', board);
+
+    if (whiteKingPos) {
+        // 1. ATAQUE AO "ANEL DO REI" BRANCO (COORDENAÇÃO)
+        // A IA (pretas) ganha pontos por atacar as casas ao redor do rei branco.
+        const whiteKingRing = [[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]];
+        for(const offset of whiteKingRing) {
+            const key = `${whiteKingPos.row + offset[0]},${whiteKingPos.col + offset[1]}`;
+            if (blackAttackMap.has(key)) {
+                // Bônus por cada peça atacando o anel. Bônus maior para 2+ peças (ataque coordenado).
+                totalScore -= blackAttackMap.get(key) * 15;
+            }
+        }
+    }
+    
+    if (blackKingPos) {
+        // 2. SEGURANÇA DO PRÓPRIO REI (defesa)
+        // A IA (pretas) perde pontos se seu próprio rei estiver vulnerável.
+        const blackKingRing = [[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]];
+        for(const offset of blackKingRing) {
+            const key = `${blackKingPos.row + offset[0]},${blackKingPos.col + offset[1]}`;
+            if (whiteAttackMap.has(key)) {
+                totalScore += whiteAttackMap.get(key) * 15;
+            }
+        }
+    }
+
+    // 3. BÔNUS PARA PEÇAS MENORES ATIVAS (DESENVOLVIMENTO)
+    // Recompensa cavalos e bispos que controlam o centro ou estão em posições ativas.
+    // Esta é uma forma mais inteligente de incentivar o desenvolvimento.
+    for(const [key, value] of blackAttackMap.entries()){
+        const [row, col] = key.split(',').map(Number);
+        if(row >= 2 && row <= 5 && col >= 2 && col <= 5){ // Se a peça ataca o centro expandido
+            totalScore -= value * 5; // Bônus para a IA
+        }
+    }
+     for(const [key, value] of whiteAttackMap.entries()){
+        const [row, col] = key.split(',').map(Number);
+        if(row >= 2 && row <= 5 && col >= 2 && col <= 5){ // Se a peça ataca o centro expandido
+            totalScore += value * 5; // Penalidade para a IA
+        }
+    }
+    
+    // Bônus de roque continua importante
+    if (blackHasCastled) totalScore -= 50;
+
     return totalScore;
 }
 
 
 
+// Em IA.js
+
 function findBestMoveMinimax(board, depth) {
     let bestScore = -Infinity;
     let bestMoves = [];
     let allMoves = generateAllLegalMoves('black', board);
-    // A ordenação de lances continua sendo crucial para a performance do minimax no meio-jogo
     allMoves = orderMoves(allMoves, board, depth);
 
     const gamePhase = getGamePhase(board);
 
-    // --- CÉREBRO DE ABERTURA ---
-    // Se estivermos na abertura, usamos uma lógica de objetivos prioritários.
+    // --- CÉREBRO DE ABERTURA: LÓGICA DE OBJETIVOS PRIORITÁRIOS ---
     if (gamePhase === 'opening') {
         const openingScores = new Map();
 
@@ -586,51 +687,43 @@ function findBestMoveMinimax(board, depth) {
             let score = 0;
             const pieceType = move.piece.toLowerCase();
             
-            // OBJETIVO 1: Mover peões centrais 'e' ou 'd'
-            if (pieceType === 'p' && (move.from.col === 4 || move.from.col === 3)) {
+            // PRIORIDADE MÁXIMA: ROQUE
+            if (pieceType === 'k' && Math.abs(move.to.col - move.from.col) === 2) {
+                score += 200;
+            }
+            // PRIORIDADE 2: DESENVOLVER CAVALOS PARA CASAS NATURAIS (c6, f6)
+            else if (pieceType === 'n' && (move.from.row === 0) && (move.to.row === 2 && (move.to.col === 2 || move.to.col === 5))) {
+                score += 180;
+            }
+            // PRIORIDADE 3: MOVER PEÕES CENTRAIS 'e' ou 'd'
+            else if (pieceType === 'p' && (move.from.col === 4 || move.from.col === 3)) {
                 score += 150;
             }
-            
-            // OBJETIVO 2: Desenvolver cavalos para as casas naturais
-            if (pieceType === 'n' && (move.to.col === 2 || move.to.col === 5) && (move.to.row === 2)) {
-                score += 140;
-            }
-
-            // OBJETIVO 3: Desenvolver bispos
-            if (pieceType === 'b' && move.from.row === 0) {
+            // PRIORIDADE 4: DESENVOLVER BISPOS
+            else if (pieceType === 'b' && move.from.row === 0) {
                 score += 120;
             }
-            
-            // OBJETIVO 4: Fazer o roque
-            if (pieceType === 'k' && Math.abs(move.to.col - move.from.col) === 2) {
-                score += 180; // Roque é a prioridade máxima!
-            }
 
-            // PENALIDADES: Evitar lances ruins na abertura
-            if (pieceType === 'q' && ply < 16) {
-                score -= 100; // Penalidade forte por mover a rainha cedo
-            }
-            if (pieceType === 'r') {
-                score -= 80; // Penalidade por mover torres cedo (exceto roque)
-            }
-            // Penaliza mover uma peça que já se moveu
-            const pieceHasMovedBefore = moveHistory.some(m => m.startsWith(`${String.fromCharCode(97 + move.to.col)}${8 - move.to.row}`));
-            if (ply < 16 && pieceHasMovedBefore && pieceType !== 'p') {
-                score -= 100;
+            // PENALIDADES FORTES PARA LANCES RUINS NA ABERTURA
+            if (pieceType === 'q' && ply < 16) score -= 150; // Mover rainha cedo
+            if (pieceType === 'r' && !blackHasCastled) score -= 100; // Mover torre antes do roque
+            
+            // Penalidade enorme por regredir uma peça desenvolvida
+            if ((pieceType === 'n' || pieceType === 'b') && move.to.row === 0) {
+                score -= 250;
             }
             
             openingScores.set(move, score);
         }
 
-        // Adiciona a pontuação tática do minimax, mas com peso muito reduzido
+        // Agora, usamos o cálculo tático do minimax apenas como um DESEMPATE
         for (const [move, openingScore] of openingScores.entries()) {
             const tempBoard = deepCopyBoard(board);
-            tempBoard[move.to.row][move.to.col] = move.promotion ? move.promotion : move.piece;
+            tempBoard[move.to.row][move.to.col] = move.piece; // Promoção não acontece na abertura
             tempBoard[move.from.row][move.from.col] = undefined;
             
-            // A pontuação tática agora é apenas um "desempate"
-            const tacticalScore = minimax(tempBoard, depth - 1, -Infinity, Infinity, false, []) / 10;
-            const finalScore = openingScore + tacticalScore;
+            const tacticalScore = minimax(tempBoard, depth - 1, -Infinity, Infinity, false, []);
+            const finalScore = openingScore + (tacticalScore / 10); // Reduzimos o peso da tática
 
             if (finalScore > bestScore) {
                 bestScore = finalScore;
@@ -640,8 +733,7 @@ function findBestMoveMinimax(board, depth) {
             }
         }
     } else {
-        // --- CÉREBRO DE MEIO-JOGO E FINAL ---
-        // Fora da abertura, voltamos a confiar 100% no cálculo tático do minimax.
+        // --- CÉREBRO DE MEIO-JOGO E FINAL (LÓGICA ANTERIOR) ---
         for (const move of allMoves) {
             const tempBoard = deepCopyBoard(board);
             tempBoard[move.to.row][move.to.col] = move.promotion ? move.promotion : move.piece;

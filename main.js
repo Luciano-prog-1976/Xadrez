@@ -88,6 +88,9 @@ function completeMoveAfterPromotion() {
 
     // 1. Alterna o turno para a IA
     currentTurn = 'black';
+    // atualiza as variáveis globais para que a IA tenha a visão correta
+    window.currentTurn = currentTurn;
+    window.currentBoard = board;
     updateGameMessage("IA (Pretas) está pensando...");
 
     // 2. Anuncia se o movimento de promoção causou um xeque
@@ -110,10 +113,17 @@ function switchTurn() {
 
     if (currentTurn === 'white') {
         currentTurn = 'black';
+        // Atualize as variáveis globais usadas pela IA
+        window.currentTurn = currentTurn;
+        window.currentBoard = board;
         updateGameMessage("IA (Pretas) está pensando...");
+        // Chama a IA após atualização dos estados globais
         setTimeout(makeComputerMove, 500);
     } else {
         currentTurn = 'white';
+        // Atualize as variáveis globais usadas pela IA
+        window.currentTurn = currentTurn;
+        window.currentBoard = board;
         updateGameMessage("Sua vez (Brancas)");
     }
 }
@@ -208,6 +218,16 @@ let blackRookMovedLeft = false;
 let blackRookMovedRight = false;
 
 let gameOver = false;
+
+// ---------------------------------------------------------------
+// Variáveis globais de suporte ao histórico de jogo e contagem
+// Estes valores serão usados pela IA e pelos logs.
+// moveHistory armazena as jogadas executadas e ply conta meio-lances.
+// Ao definir como 'let' no escopo global, essas variáveis ficam
+// disponíveis para o restante do projeto, incluindo a IA.
+let moveHistory = [];
+let ply = 0;
+// ---------------------------------------------------------------
 
 // Função para fazer um movimento
 
@@ -334,11 +354,12 @@ function makeMove(row, col) {
             return; // Pausar o fluxo até a escolha da promoção
         }
             const opponentColor = currentTurn === 'white' ? 'black' : 'white';
-            announceCheck(opponentColor); // Anuncia xeque para o oponente
+           
             if(isCheckmate(opponentColor, board)){ // Verifica se foi xeque-mate
                 return; // Encerra o jogo
             }
-
+            announceCheck(opponentColor); // Anuncia xeque para o oponente
+            
             switchTurn(); 
             
         } else {
@@ -480,6 +501,16 @@ function initBoard() {
             }
         }
     }
+    // Exponha o tabuleiro e o turno atual globalmente para a IA
+    // Ao atribuir no objeto window, garantimos que a IA consiga
+    // acessar essas informações mesmo que 'board' e 'currentTurn' não
+    // sejam variáveis globais na janela (por serem declaradas com let).
+    window.currentBoard = board;
+    window.currentTurn = currentTurn;
+    // opcionalmente expõe o tabuleiro com outro nome para depuração
+    window.board = board;
+
+    // Renderiza o tabuleiro inicial e mostra mensagem padrão
     renderBoard();
     updateGameMessage("Jogo iniciado. Turno das Brancas.");
 }
