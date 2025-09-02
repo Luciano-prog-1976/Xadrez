@@ -225,13 +225,8 @@ let gameOver = false;
 // moveHistory armazena as jogadas executadas e ply conta meio-lances.
 // Ao definir como 'let' no escopo global, essas variáveis ficam
 // disponíveis para o restante do projeto, incluindo a IA.
-let moveHistory = [];
-let ply = 0;
-// Deixa moveHistory e ply visíveis para a IA
-if (typeof window !== 'undefined') {
-    window.moveHistory = moveHistory;
-    window.ply = ply;
-}
+//let moveHistory = [];
+//let ply = 0;
 // ---------------------------------------------------------------
 
 // Função para fazer um movimento
@@ -397,95 +392,6 @@ function makeMove(row, col) {
     }
 }
 
-function applyMove(move) {
-    // Aplica um movimento no tabuleiro interno e actualiza todos os
-    // estados necessários (roque, en passant, promoção e contadores).
-    if (!move) return;
-    const { from, to, piece, promotion } = move;
-    // Verifica se o tabuleiro está inicializado
-    if (!board || !board[from.row] || !board[to.row]) return;
-    // Incrementa o contador de meio‑lances e actualiza global ply
-    ply++;
-    if (typeof window !== 'undefined') {
-        window.ply = ply;
-    }
-    const movingPiece = piece || board[from.row][from.col];
-    const destPiece = board[to.row][to.col];
-    // Actualiza flags de captura de torre: se capturar uma torre do adversário
-    if (destPiece === 'R') {
-        if (to.row === 7 && to.col === 0) whiteRookMovedLeft = true;
-        if (to.row === 7 && to.col === 7) whiteRookMovedRight = true;
-    } else if (destPiece === 'r') {
-        if (to.row === 0 && to.col === 0) blackRookMovedLeft = true;
-        if (to.row === 0 && to.col === 7) blackRookMovedRight = true;
-    }
-    // Move a peça para o destino (considera promoção)
-    board[to.row][to.col] = promotion ? promotion : movingPiece;
-    board[from.row][from.col] = undefined;
-    // Se o lance for um roque (rei move 2 colunas)
-    if (movingPiece && movingPiece.toUpperCase() === 'K' && Math.abs(to.col - from.col) === 2) {
-        if (movingPiece === 'K') {
-            whiteHasCastled = true;
-        } else {
-            blackHasCastled = true;
-        }
-        // Roque curto (para direita)
-        if (to.col > from.col) {
-            board[from.row][from.col + 1] = board[from.row][7];
-            board[from.row][7] = undefined;
-            if (movingPiece === 'K') {
-                whiteRookMovedRight = true;
-            } else {
-                blackRookMovedRight = true;
-            }
-        } else {
-            // Roque longo (para esquerda)
-            board[from.row][from.col - 1] = board[from.row][0];
-            board[from.row][0] = undefined;
-            if (movingPiece === 'K') {
-                whiteRookMovedLeft = true;
-            } else {
-                blackRookMovedLeft = true;
-            }
-        }
-    }
-    // Captura en passant: se um peão se move diagonalmente para uma casa vazia onde existe um alvo de en passant
-    if (movingPiece && movingPiece.toUpperCase() === 'P' && enPassantTarget && to.row === enPassantTarget.row && to.col === enPassantTarget.col && destPiece === undefined) {
-        const captureRow = movingPiece === 'P' ? to.row + 1 : to.row - 1;
-        board[captureRow][to.col] = undefined;
-    }
-    // Actualiza enPassantTarget
-    updateEnPassantTarget(movingPiece, from.row, to.row, to.col);
-    // Actualiza flags de rei e torre movidos
-    if (movingPiece && movingPiece.toUpperCase() === 'K') {
-        if (movingPiece === 'K') whiteKingMoved = true;
-        else blackKingMoved = true;
-    }
-    if (movingPiece && movingPiece.toUpperCase() === 'R') {
-        if (from.row === 7 && from.col === 0) whiteRookMovedLeft = true;
-        if (from.row === 7 && from.col === 7) whiteRookMovedRight = true;
-        if (from.row === 0 && from.col === 0) blackRookMovedLeft = true;
-        if (from.row === 0 && from.col === 7) blackRookMovedRight = true;
-    }
-    // Regista o lance em moveHistory em notação simples (ex.: e2e4)
-    const moveStr = `${String.fromCharCode(97 + from.col)}${8 - from.row}${String.fromCharCode(97 + to.col)}${8 - to.row}`;
-    moveHistory.push(moveStr);
-    // Redesenha o tabuleiro e troca o turno
-    renderBoard();
-    // Verifica xeque‑mate antes de mudar de turno
-    const opponentColor = currentTurn === 'white' ? 'black' : 'white';
-    if (isCheckmate(opponentColor, board)) {
-        return;
-    }
-    announceCheck(opponentColor);
-    switchTurn();
-}
-
-// Disponibiliza applyMove para a IA
-if (typeof window !== 'undefined') {
-    window.applyMove = applyMove;
-}
-
 function findKing(color, boardState) { // Adiciona boardState
 //  console.log("Procurando rei", color);
 //  console.table(boardState);
@@ -645,41 +551,5 @@ function isLegalMove(piece, fromRow, fromCol, toRow, toCol, boardState, move ={}
     // Verifica se o movimento não coloca/continua o próprio rei em xeque
     return isMoveSafe(piece, fromRow, fromCol, toRow, toCol, boardState, move);
 }
-
-// HOTFIX: expose a global legal-move generator for rei.js / IA
-if (typeof window.generateAllLegalMoves !== 'function') {
-  window.generateAllLegalMoves = function(color, boardState) {
-    const moves = [];
-    const isBlack = (p) => p && p === p.toLowerCase();
-    const isWhite = (p) => p && p === p.toUpperCase();
-
-    for (let r = 0; r < 8; r++) {
-      for (let c = 0; c < 8; c++) {
-        const p = boardState[r][c];
-        if (!p) continue;
-        if (color === 'black' ? !isBlack(p) : !isWhite(p)) continue;
-
-        for (let rr = 0; rr < 8; rr++) {
-          for (let cc = 0; cc < 8; cc++) {
-            if (r === rr && c === cc) continue;
-            if (window.isLegalMove(p, r, c, rr, cc, boardState)) {
-              moves.push({ from: { row: r, col: c }, to: { row: rr, col: cc }, piece: p });
-            }
-          }
-        }
-      }
-    }
-    return moves;
-  };
-}
-
-// Exponha isLegalMove globalmente para que o motor de IA possa utilizá-lo
-// quando precisar gerar todos os lances.  Sem isso, a IA não conseguirá
-// avaliar legalidade das jogadas e ficará sem opções, resultando em
-// movimentos repetitivos ou ausentes.
-if (typeof window !== 'undefined') {
-    window.isLegalMove = isLegalMove;
-}
 // Chama a função de inicialização do tabuleiro quando a página carrega
 initBoard();
-
