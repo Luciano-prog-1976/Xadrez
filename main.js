@@ -225,8 +225,27 @@ let gameOver = false;
 // moveHistory armazena as jogadas executadas e ply conta meio-lances.
 // Ao definir como 'let' no escopo global, essas variáveis ficam
 // disponíveis para o restante do projeto, incluindo a IA.
-//let moveHistory = [];
-//let ply = 0;
+//
+// moveHistory e ply são variáveis globais que rastreiam o histórico de
+// jogadas (em notação UCI) e o número de meios‑lances (ply).
+// Algumas versões do código comentaram essas declarações, o que
+// causava erros quando a IA tentava acessar `moveHistory` ou `ply`.
+// Definimos as variáveis aqui no escopo global para que sejam
+// acessíveis por outras partes do jogo (por exemplo, IA baseada em
+// Stockfish) e inicializamos com valores padrão.
+let moveHistory = [];
+let ply = 0;
+
+// Exponha estas variáveis no objeto `window` para uso da IA.  Se
+// estas propriedades já existirem no window, elas serão mantidas.
+if (typeof window !== 'undefined') {
+    if (!('moveHistory' in window)) {
+        window.moveHistory = moveHistory;
+    }
+    if (!('ply' in window)) {
+        window.ply = ply;
+    }
+}
 // ---------------------------------------------------------------
 
 // Função para fazer um movimento
@@ -234,7 +253,12 @@ let gameOver = false;
 function makeMove(row, col) {
     if (gameOver || promotionPending) return; // nenhum movimento é permitido
      
-    ply++; // variável ply (meio lance) implementada para contagem de lances
+    // Incrementa o contador de meios‑lances (ply) e sincroniza
+    // com a variável global acessível via `window.ply`.
+    ply++;
+    if (typeof window !== 'undefined') {
+        window.ply = ply;
+    }
 
     // Se já tem uma peça selecionada
     if (selectedPiece !== null) {
@@ -339,6 +363,15 @@ function makeMove(row, col) {
 
             const moveString = `${String.fromCharCode(97 + fromCol)}${8 - fromRow}${String.fromCharCode(97 + col)}${8 - row}`;
             moveHistory.push(moveString);
+            // Após registrar a jogada no histórico, imprima o histórico completo no console.
+            // Isso ajuda a depurar e acompanhar as jogadas executadas no jogo.
+            try {
+                // Usa window.moveHistory se definido; caso contrário, usa moveHistory local
+                const hist = Array.isArray(window.moveHistory) ? window.moveHistory : moveHistory;
+                console.log('Histórico de lances:', hist.join(', '));
+            } catch (e) {
+                // Se console ou window não estiverem definidos, simplesmente ignore
+            }
            
 
             // Remove a seleção da peça
