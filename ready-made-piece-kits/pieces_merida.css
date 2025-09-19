@@ -1,0 +1,13 @@
+/* pieces_merida.css — map classes to Lichess 'Merida' SVGs (download them into merida/ first) */
+.sprite-wk { background-image: url("merida/w_king.svg"); }
+.sprite-wq { background-image: url("merida/w_queen.svg"); }
+.sprite-wr { background-image: url("merida/w_rook.svg"); }
+.sprite-wb { background-image: url("merida/w_bishop.svg"); }
+.sprite-wn { background-image: url("merida/w_knight.svg"); }
+.sprite-wp { background-image: url("merida/w_pawn.svg"); }
+.sprite-bk { background-image: url("merida/b_king.svg"); }
+.sprite-bq { background-image: url("merida/b_queen.svg"); }
+.sprite-br { background-image: url("merida/b_rook.svg"); }
+.sprite-bb { background-image: url("merida/b_bishop.svg"); }
+.sprite-bn { background-image: url("merida/b_knight.svg"); }
+.sprite-bp { background-image: url("merida/b_pawn.svg"); }

@@ -31,29 +31,16 @@
      * principal e o motor.
      */
     function initStockfish() {
-        // Cria um novo Worker com o script do Stockfish hospedado em CDN.
-        // Esse script é compilado com Emscripten/WebAssembly e já define
-        // suas próprias funções onmessage/postMessage; portanto, basta
-        // instanciar o worker e usá‑lo diretamente. Se já houver um
-        // worker inicializado, reutiliza o existente.
+        // Inicializa o Web Worker sempre usando o arquivo local stockfish.js.
+        // Isso evita erros de CORS ao tentar carregar scripts remotos em contextos
+        // http://localhost ou file://.  Certifique‑se de que stockfish.js e
+        // stockfish.wasm estejam no mesmo diretório do projeto.
         if (stockfishWorker) return;
         try {
-            // Tenta carregar o script do Stockfish a partir de uma URL remota (CDN).  Em contextos
-            // "file://" isso pode falhar por restrições de CORS.  Se falhar, será lançada
-            // uma exceção que capturamos no bloco catch abaixo.
-            stockfishWorker = new Worker('https://cdnjs.cloudflare.com/ajax/libs/stockfish.js/10.0.2/stockfish.js');
+            stockfishWorker = new Worker('stockfish.js');
         } catch (e) {
-            console.warn('Não foi possível carregar o Stockfish a partir do CDN:', e);
-            try {
-                // Fallback: tenta carregar a partir de um arquivo local "stockfish.js" na
-                // mesma pasta.  Você deve fornecer este arquivo no seu projeto para que
-                // este fallback funcione.  O arquivo precisa conter a engine Stockfish
-                // compilada para WebAssembly (stockfish.js e stockfish.wasm).
-                stockfishWorker = new Worker('stockfish.js');
-            } catch (err) {
-                console.error('Também não foi possível carregar o Stockfish localmente:', err);
-                stockfishWorker = null;
-            }
+            console.error('Erro ao inicializar o Web Worker do Stockfish:', e);
+            stockfishWorker = null;
         }
     }
 
@@ -81,13 +68,32 @@
      * @returns {number} profundidade de busca.
      */
     function getSearchDepth() {
-        const level = typeof window.aiDifficulty === 'number' ? window.aiDifficulty : 4;
-        switch (level) {
-            case 1: return 2; // nível 1: busca bem rasa
-            case 2: return 4; // nível 2: profundidade moderada
-            case 3: return 8; // nível 3: mais profunda
-            case 4: default: return 12; // nível 4: profundidade alta
-        }
+        // Determine a profundidade de busca com base no rating da IA.  Usamos
+        // window.aiRating (ou um valor padrão se não definido).  A função
+        // getSearchDepthFromRating mapeia ratings para profundidades.
+        const rating = typeof window.aiRating === 'number' ? window.aiRating : 2000;
+        return getSearchDepthFromRating(rating);
+    }
+
+    /**
+     * Converte um rating aproximado em uma profundidade de busca para o
+     * motor Stockfish.  Ratings mais altos correspondem a buscas mais
+     * profundas, tornando a IA mais forte porém mais lenta.  Ajuste
+     * estes valores conforme necessário para equilibrar força e
+     * desempenho.
+     *
+     * @param {number} rating
+     * @returns {number} profundidade de busca
+     */
+    function getSearchDepthFromRating(rating) {
+        if (rating <= 1000) return 2;
+        if (rating <= 1200) return 3;
+        if (rating <= 1400) return 4;
+        if (rating <= 1600) return 5;
+        if (rating <= 1800) return 6;
+        if (rating <= 2000) return 7;
+        if (rating <= 2200) return 8;
+        return 9; // 2400 ou superior
     }
 
     /**
@@ -181,12 +187,181 @@
     }
 
     /**
+     * Obtém uma lista dos melhores lances a partir do motor Stockfish
+     * utilizando MultiPV.  Cria um novo Web Worker independente para
+     * evitar interferir com a busca principal.  Os lances são
+     * retornados em notação UCI (por exemplo, "e2e4").  Se o motor não
+     * retornar resultados suficientes, a lista poderá conter menos
+     * lances do que o solicitado.
+     *
+     * @param {number} numHints Número máximo de lances a retornar
+     * @returns {Promise<string[]>} Uma promessa que resolve com um array de lances
+     */
+    function getHintMovesFromStockfish(numHints = 3) {
+        return new Promise((resolve) => {
+            // Inicializa um worker temporário para a consulta de dicas
+            let hintWorker;
+            try {
+                hintWorker = new Worker('stockfish.js');
+            } catch (e) {
+                console.error('Erro ao inicializar worker de dicas:', e);
+                resolve([]);
+                return;
+            }
+            // Acumula lances por índice multipv
+            const movesMap = new Map();
+            // Comando para a posição atual
+            const positionCmd = buildPositionCommand();
+            const depth = getSearchDepth();
+            // Define manipulador
+            hintWorker.onmessage = function(event) {
+                const line = event.data;
+                if (typeof line !== 'string') return;
+                if (line.startsWith('info')) {
+                    // Procura por linhas com campo multipv e pv
+                    // Exemplo: "info depth 12 multipv 2 score cp 23 ... pv e2e4 e7e5 g1f3"
+                    const tokens = line.split(' ');
+                    const mpvIdx = tokens.indexOf('multipv');
+                    const pvIdx = tokens.indexOf('pv');
+                    if (mpvIdx !== -1 && pvIdx !== -1 && mpvIdx + 1 < tokens.length && pvIdx + 1 < tokens.length) {
+                        const mpv = parseInt(tokens[mpvIdx + 1]);
+                        const move = tokens[pvIdx + 1];
+                        if (mpv && move && !movesMap.has(mpv)) {
+                            movesMap.set(mpv, move);
+                        }
+                    }
+                } else if (line.startsWith('bestmove')) {
+                    const result = [];
+                    // Ordena as chaves para montar em ordem de PV
+                    const keys = Array.from(movesMap.keys()).sort((a, b) => a - b);
+                    for (const k of keys) {
+                        if (result.length >= numHints) break;
+                        const mv = movesMap.get(k);
+                        if (mv) result.push(mv);
+                    }
+                    // Garante que o melhor lance esteja na lista
+                    const parts = line.split(' ');
+                    const best = parts[1];
+                    if (best && result.indexOf(best) === -1) {
+                        result.unshift(best);
+                    }
+                    while (result.length > numHints) result.pop();
+                    // Encerra o worker e retorna
+                    hintWorker.terminate();
+                    resolve(result);
+                }
+            };
+            // Envia comandos UCI para inicialização
+            hintWorker.postMessage('uci');
+            hintWorker.postMessage('ucinewgame');
+            // Define o número de variações principais a considerar
+            hintWorker.postMessage('setoption name MultiPV value ' + numHints);
+            hintWorker.postMessage(positionCmd);
+            hintWorker.postMessage('go depth ' + depth);
+            // Timeout de segurança
+            setTimeout(() => {
+                hintWorker.terminate();
+                // Se não encontrou nada, retorna vazio
+                if (movesMap.size === 0) {
+                    resolve([]);
+                } else {
+                    const keys = Array.from(movesMap.keys()).sort((a, b) => a - b);
+                    const res = [];
+                    for (const k of keys) {
+                        if (res.length >= numHints) break;
+                        const mv = movesMap.get(k);
+                        if (mv) res.push(mv);
+                    }
+                    resolve(res);
+                }
+            }, 8000);
+        });
+    }
+
+    /**
      * Substitui a lógica de movimento da IA pelo Stockfish.  Esta
      * função é chamada pelo jogo quando for a vez das pretas jogarem.
      * Ela obtém o melhor lance do motor e o aplica ao tabuleiro usando
      * applyMove().  Em caso de erro ou se o motor não retornar um
      * lance válido, não faz nada.
      */
+    /**
+     * Seleciona um lance de acordo com o rating da IA, introduzindo
+     * erros propositais em níveis mais baixos.  Para ratings baixos,
+     * escolhe aleatoriamente entre os melhores lances retornados via
+     * MultiPV; para ratings altos, usa sempre o melhor lance.
+     *
+     * @returns {Promise<string>} lance em notação UCI
+     */
+    async function chooseMoveWithMistakes() {
+        const rating = typeof window.aiRating === 'number' ? window.aiRating : 2000;
+        // Primeiro, verifique se há um lance de abertura aleatório para a primeira jogada das pretas.
+        const opening = chooseRandomOpeningMove();
+        if (opening) return opening;
+        // Define uma probabilidade de jogar um lance completamente aleatório
+        // com base no rating: quanto mais baixo o rating, maior a chance de
+        // escolher um movimento arbitrário (simulando erros humanos).
+        function getRandomProbability(r) {
+            if (r <= 1000) return 0.8;
+            if (r <= 1200) return 0.6;
+            if (r <= 1400) return 0.4;
+            if (r <= 1600) return 0.2;
+            if (r <= 1800) return 0.1;
+            return 0;
+        }
+        const randomProb = getRandomProbability(rating);
+        if (Math.random() < randomProb) {
+            // Escolhe um lance totalmente aleatório entre os lances legais
+            try {
+                if (typeof window.generateAllLegalMoves === 'function' && Array.isArray(window.board)) {
+                    const legalMoves = window.generateAllLegalMoves('black', window.board);
+                    if (legalMoves && legalMoves.length > 0) {
+                        const randIndex = Math.floor(Math.random() * legalMoves.length);
+                        const mv = legalMoves[randIndex];
+                        // Converte o objeto de movimento para notação UCI
+                        const fromU = String.fromCharCode(97 + mv.from.col) + (8 - mv.from.row);
+                        const toU   = String.fromCharCode(97 + mv.to.col)   + (8 - mv.to.row);
+                        let uciString = fromU + toU;
+                        // Se for promoção de peão, assume promoção para dama
+                        const piece = window.board[mv.from.row][mv.from.col];
+                        if (piece && piece.toLowerCase() === 'p' && (mv.to.row === 0 || mv.to.row === 7)) {
+                            uciString += 'q';
+                        }
+                        return uciString;
+                    }
+                }
+            } catch (e) {
+                console.error('Erro ao gerar lance aleatório:', e);
+            }
+            // Se falhar na geração de aleatório, continua para a lógica baseada em Stockfish
+        }
+        // Número de melhores lances a considerar para randomização de erro menor
+        let numChoices;
+        if (rating <= 1400) {
+            numChoices = 3;
+        } else if (rating <= 1800) {
+            numChoices = 2;
+        } else {
+            numChoices = 1;
+        }
+        // Se for 1, usa sempre o melhor lance
+        if (numChoices === 1) {
+            return await getBestMoveFromStockfish();
+        }
+        // Pega múltiplos lances da engine e escolhe aleatoriamente entre eles
+        try {
+            const hints = await getHintMovesFromStockfish(numChoices);
+            if (Array.isArray(hints) && hints.length > 0) {
+                const idx = Math.floor(Math.random() * hints.length);
+                return hints[idx];
+            }
+        } catch (e) {
+            console.error('Erro ao obter lances múltiplos:', e);
+        }
+        // Em último caso, retorna o melhor lance
+        return await getBestMoveFromStockfish();
+    }
+
     async function makeComputerMove() {
         // Garante que é a vez da IA jogar e o jogo não acabou
         if (typeof window.gameOver !== 'undefined' && window.gameOver) return;
@@ -195,11 +370,8 @@
         if (typeof window.ply === 'number') {
             window.ply++;
         }
-        // Antes de consultar o Stockfish, verifique se há um lance de abertura aleatório.
-        let uciMove = chooseRandomOpeningMove();
-        if (!uciMove) {
-            uciMove = await getBestMoveFromStockfish();
-        }
+        // Escolhe o lance de acordo com o rating e possibilidade de erros
+        const uciMove = await chooseMoveWithMistakes();
         // Converte UCI para nosso formato
         const moveObj = convertUciToMove(uciMove);
         if (!moveObj || uciMove === '0000') {
@@ -208,40 +380,58 @@
         }
         // Usa a função applyMove se existir; caso contrário, faz um fallback
         if (typeof window.applyMove === 'function') {
-            // Se o projeto expôs applyMove() globalmente, use-o.  Isso cuidará de
-            // roque, en passant, promoção, xeque e alternância de turno.
             window.applyMove(moveObj);
         } else {
-            // Fallback: atualiza tabuleiro manualmente e alterna o turno.  É
-            // importante atualizar tanto a variável local currentTurn quanto
-            // window.currentTurn, pois main.js usa a variável local para
-            // determinar se é vez do jogador.  Sem isso, o jogo exibirá
-            // "Não é o seu turno!" mesmo após a jogada da IA.
-            const piece = window.board[moveObj.from.row][moveObj.from.col];
-            window.board[moveObj.to.row][moveObj.to.col] = moveObj.promotion ? moveObj.promotion : piece;
-            window.board[moveObj.from.row][moveObj.from.col] = undefined;
-            // Registra a jogada no histórico em notação UCI simples
-            if (Array.isArray(window.moveHistory)) {
-                const fromNotation = String.fromCharCode(97 + moveObj.from.col) + (8 - moveObj.from.row);
-                const toNotation   = String.fromCharCode(97 + moveObj.to.col)   + (8 - moveObj.to.row);
-                window.moveHistory.push(fromNotation + toNotation);
+            // Fallback manual: atualiza tabuleiro e alterna o turno
+            const fromR = moveObj.from.row;
+            const fromC = moveObj.from.col;
+            const toR   = moveObj.to.row;
+            const toC   = moveObj.to.col;
+            const piece = window.board[fromR][fromC];
+            const isKing = piece && piece.toLowerCase() === 'k';
+            const isCastle = isKing && Math.abs(toC - fromC) === 2;
+            // Se houver promoção, ajusta a peça para maiúscula (brancas) ou minúscula (pretas)
+            let newPiece;
+            if (moveObj.promotion) {
+                // moveObj.promotion é uma letra como 'q', 'r', etc.
+                if (piece && piece === piece.toUpperCase()) {
+                    // peça original é branca -> promoção em maiúscula
+                    newPiece = moveObj.promotion.toUpperCase();
+                } else {
+                    // peça original é preta -> promoção em minúscula
+                    newPiece = moveObj.promotion.toLowerCase();
+                }
+            } else {
+                newPiece = piece;
             }
-            // Re-renderiza o tabuleiro, se possível
+            // Aplica a promoção ou movimento
+            window.board[toR][toC] = newPiece;
+            window.board[fromR][fromC] = undefined;
+            if (isCastle) {
+                if (toC > fromC) {
+                    window.board[toR][toC - 1] = window.board[toR][7];
+                    window.board[toR][7] = undefined;
+                } else {
+                    window.board[toR][toC + 1] = window.board[toR][0];
+                    window.board[toR][0] = undefined;
+                }
+            }
+            if (Array.isArray(window.moveHistory)) {
+                const fromNotation = String.fromCharCode(97 + fromC) + (8 - fromR);
+                const toNotation   = String.fromCharCode(97 + toC)   + (8 - toR);
+                window.moveHistory.push(fromNotation + toNotation);
+                try {
+                    console.log('Histórico de lances:', window.moveHistory.join(', '));
+                } catch (e) {}
+            }
             if (typeof window.renderBoard === 'function') window.renderBoard();
-            // Alterna o turno para as brancas.  Atualize tanto a variável
-            // global quanto a local para evitar conflitos com main.js.
             try {
-                // Se a variável currentTurn estiver no escopo global, atualize-a.
                 if (typeof currentTurn !== 'undefined') {
                     currentTurn = 'white';
                 }
-            } catch (e) {
-                // ignorado
-            }
+            } catch (e) {}
             window.currentTurn = 'white';
-            // Mensagem de status
             if (typeof window.updateGameMessage === 'function') window.updateGameMessage('Sua vez (Brancas)');
-            // Anuncia xeque, se houver
             if (typeof window.announceCheck === 'function') window.announceCheck('white');
         }
     }
@@ -249,5 +439,9 @@
     // Exponha a função globalmente para ser chamada pelo main.js
     if (typeof window !== 'undefined') {
         window.makeComputerMove = makeComputerMove;
+        // Também exponha a função de dicas para permitir que o jogo mostre
+        // sugestões de movimentos sem executá-los.  Esta função retorna
+        // uma promessa que resolve com um array de lances em notação UCI.
+        window.getHintMovesFromStockfish = getHintMovesFromStockfish;
     }
 })();

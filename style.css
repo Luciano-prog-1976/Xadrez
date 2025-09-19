@@ -182,6 +182,18 @@
     transform: scale(1.1);
 }
 
+#promotion-modal {
+  position: fixed; inset: 0;
+  display: none; align-items: center; justify-content: center;
+  background: rgba(0,0,0,.45); z-index: 10000;
+}
+#promotion-modal.open { display: flex; }
+#promotion-modal .modal-card, #promotion-modal .promotion-card {
+  background: #fff; border-radius: 12px; padding: 24px 28px;
+  box-shadow: 0 10px 30px rgba(0,0,0,.30);
+}
+
+
 /* Em style.css */
 
 /* Criei este container para alinhar o message-board e o seletor */

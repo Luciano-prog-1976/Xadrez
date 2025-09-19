@@ -17,22 +17,47 @@ let promotionSquare = null; // {row: número, col: número} ou null
 // Variável para captura en passant
 let enPassantTarget = null;
 
-// dificuldade da IA
-let aiDifficulty = 1; // Nível padrão é 1
+// Rating da IA (define aproximadamente o nível de força)
+// O valor inicial corresponde ao rating 1000.  Este valor será
+// atualizado quando o usuário escolher outro rating via o seletor de
+// dificuldade.  Ao invés de níveis 1–4, o rating define a
+// profundidade de busca do motor Stockfish.
+let aiRating = 1000;
+
+// Exponha a variável global aiRating para que a IA (Stockfish) possa
+// acessá-la e determinar a profundidade de busca.
+if (typeof window !== 'undefined') {
+    window.aiRating = aiRating;
+}
 
 // variáveis de roque
 let whiteHasCastled = false;
 let blackHasCastled = false;
 
-// Adicione este listener para atualizar a dificuldade
+let __animando = false; // bloqueia clique duplo enquanto anima
+
+// Adicione este listener para atualizar o rating da IA a partir do
+// seletor de dificuldade.  Cada opção do seletor agora representa um
+// rating (1000, 1200, etc.).  Quando o usuário escolhe uma
+// dificuldade, atualizamos aiRating e sincronizamos com o objeto
+// window.  A IA consultará window.aiRating para ajustar a
+// profundidade de busca.
 document.addEventListener('DOMContentLoaded', () => {
     const difficultyRadios = document.querySelectorAll('input[name="difficulty"]');
     difficultyRadios.forEach(radio => {
         radio.addEventListener('change', (event) => {
-            aiDifficulty = parseInt(event.target.value);
-            console.log("Nível da IA alterado para:", aiDifficulty);
+            aiRating = parseInt(event.target.value);
+            if (typeof window !== 'undefined') {
+                window.aiRating = aiRating;
+            }
+            console.log("Rating da IA alterado para:", aiRating);
         });
     });
+    // Também adiciona o manipulador para o botão de dica
+    const hintButton = document.getElementById('hintButton');
+    if (hintButton) {
+        hintButton.addEventListener('click', showHint);
+    }
 });
 
 // Para cancelar a jogada
@@ -47,38 +72,52 @@ document.addEventListener('DOMContentLoaded', function() {
 });
 
 // Função para mostrar o modal da promoção
-function showPromotionModal(pieceColor) {
-    const modal = document.getElementById('promotion-modal');
-    modal.style.display = 'flex';
+function showPromotionModal(color) {
+  const modal = document.getElementById('promotion-modal');
+  if (!modal) return;
+  modal.style.display = 'block';
+  modal.classList.add('open', 'is-open', 'show'); // cobre vários estilos
 
-    // Configurar as opções com a cor correta
-    const options = document.querySelectorAll('.promotion-option');
-    options.forEach(option => {
-        const pieceType = option.getAttribute('data-piece');
-        const coloredPiece = pieceColor === 'white' ? pieceType : pieceType.toLowerCase();
-        option.textContent = getPieceUnicode(coloredPiece);
-        option.onclick = () => handlePromotionChoice(coloredPiece);
-    });
+  // (re)instala handlers das opções
+  modal.querySelectorAll('.promotion-option').forEach(opt => {
+    opt.onclick = () => handlePromotionChoice(opt.dataset.piece);
+  });
 }
+
+function closePromotionModal() {
+  const modal = document.getElementById('promotion-modal');
+  if (!modal) return;
+  modal.classList.remove('open', 'is-open', 'show');
+  modal.style.display = 'none';
+
+  // remove handlers para evitar handlers duplicados em futuras promoções
+  modal.querySelectorAll('.promotion-option').forEach(opt => { opt.onclick = null; });
+}
+
 
 // Função para lidar com a escolha de promoção
-function handlePromotionChoice(piece) {
-    //Aplicar a promoção
-    if(promotionSquare) {
-        board[promotionSquare.row][promotionSquare.col] = piece;
-    }
-    
-    // Fechar o modal
-    document.getElementById('promotion-modal').style.display = 'none';
-    promotionPending = false;
-    promotionSquare = null;
+function handlePromotionChoice(chosen /* 'Q','R','B','N' */) {
+  const sq = (typeof promotionSquare !== 'undefined' && promotionSquare) ? promotionSquare : window.promotionSquare;
+  if (!sq) return;
 
-    // Atualizar o tabuleiro
-    renderBoard();
+  const isWhite = currentTurn === 'white';
+  const pieceCode = isWhite ? chosen.toUpperCase() : chosen.toLowerCase();
 
-    // Continuar o fluxo do jogo
-    completeMoveAfterPromotion();
+  board[sq.row][sq.col] = pieceCode;       // troca o peão pela peça
+  promotionPending = false; window.promotionPending = false;
+  promotionSquare  = null;  window.promotionSquare  = null;
+
+  closePromotionModal();
+  renderBoard();
+
+  const opp = currentTurn === 'white' ? 'black' : 'white';
+  if (isCheckmate(opp, board)) return;
+  announceCheck(opp);
+  switchTurn();
 }
+
+
+
 
 // Função para completar o movimento após promoção
 // Em main.js
@@ -137,17 +176,24 @@ function switchTurn() {
  * @param {number} toCol - A coluna de destino.
  */
 function updateEnPassantTarget(piece, fromRow, toRow, toCol) {
-    if (piece.toUpperCase() === 'P' && Math.abs(fromRow - toRow) === 2) {
-        // Se um peão moveu duas casas, a casa 'alvo' é a que ele pulou.
-        enPassantTarget = {
-            row: piece === 'P' ? toRow + 1 : toRow - 1,
-            col: toCol
-        };
-    } else {
-        // Para qualquer outro movimento, a oportunidade de en passant é perdida.
-        enPassantTarget = null;
-    }
+  if (!piece) { // proteção
+    enPassantTarget = null;
+    try { window.enPassantTarget = null; } catch {}
+    return;
+  }
+  const isPawn = String(piece).toUpperCase() === 'P';
+  if (isPawn && Math.abs(fromRow - toRow) === 2) {
+    const v = { row: (piece === 'P' ? toRow + 1 : toRow - 1), col: toCol };
+    enPassantTarget = v;
+    try { window.enPassantTarget = v; } catch {}
+  } else {
+    enPassantTarget = null;
+    try { window.enPassantTarget = null; } catch {}
+  }
 }
+
+
+
 // Função para renderizar o tabuleiro
 function renderBoard() {
     const table = document.querySelector('.chessboard');
@@ -165,7 +211,7 @@ function renderBoard() {
             if (selectedPiece && selectedPiece.row === i && selectedPiece.col === j) {
                 cell.classList.add('selected');
             }   
-            cell.onclick = () => makeMove(i, j);
+            cell.onclick = async () => { await makeMove(i, j); };
 
             const piece = board[i][j];
             if (piece) {
@@ -250,180 +296,85 @@ if (typeof window !== 'undefined') {
 
 // Função para fazer um movimento
 
-function makeMove(row, col) {
-    if (gameOver || promotionPending) return; // nenhum movimento é permitido
-     
-    // Incrementa o contador de meios‑lances (ply) e sincroniza
-    // com a variável global acessível via `window.ply`.
-    ply++;
-    if (typeof window !== 'undefined') {
-        window.ply = ply;
+async function makeMove(row, col) {
+  if (gameOver || promotionPending || __animando) return; // trava se jogo acabou, em promoção ou animando
+
+  // Se já tem uma peça selecionada
+  if (selectedPiece !== null) {
+    const { row: fromRow, col: fromCol } = selectedPiece;
+    const piece = board[fromRow][fromCol];
+
+    // Clicou na mesma peça: desseleciona
+    if (fromRow === row && fromCol === col) {
+      selectedPiece = null;
+      updateGameMessage(`Turno das ${currentTurn === 'white' ? 'Brancas' : 'Pretas'}`);
+      renderBoard();
+      return;
     }
 
-    // Se já tem uma peça selecionada
-    if (selectedPiece !== null) {
-        const { row: fromRow, col: fromCol } = selectedPiece;
-        const piece = board[fromRow][fromCol];
-
-        // Se clicou na mesma peça novamente: desseleciona
-        if (fromRow === row && fromCol === col) {
-            selectedPiece = null;
-            updateGameMessage(`Turno das ${currentTurn === 'white' ? 'Brancas' : 'Pretas'}`);
-            renderBoard();
-            return;
-        }
-        
-        // Verifica se clicou em outra peça do mesmo jogador
-        const clickedPiece = board[row][col];
-        if (clickedPiece !== undefined) {
-            const isWhitePiece = clickedPiece === clickedPiece.toUpperCase();
-            const isPlayerTurnWhite = currentTurn === 'white';
-            
-            if ((isWhitePiece && isPlayerTurnWhite) || (!isWhitePiece && !isPlayerTurnWhite)) {
-                // Desseleciona a peça atual e seleciona a nova
-                selectedPiece = { row, col };
-                renderBoard();
-                return;
-            }
-        }
-        
-        // Tenta fazer o movimento
-        if (isLegalMove(piece, fromRow, fromCol, row, col, board)) {
-            const originalDestinationPiece = board[row][col]; // Guarde a peça que estava lá
-            board[row][col] = piece;
-            board[fromRow][fromCol] = undefined;
-            const capturedPiece = originalDestinationPiece; // A peça capturada
-
-            // ***** NOVO: ATUALIZA FLAGS SE A TORRE FOR CAPTURADA *****
-            if (capturedPiece === 'R') {
-                if (row === 7 && col === 0) whiteRookMovedLeft = true; //[cite: 732]
-                if (row === 7 && col === 7) whiteRookMovedRight = true; //[cite: 732]
-            }
-            // ***** FIM DA ATUALIZAÇÃO *****
-
-            // Verificar captura en passant
-
-            if(piece.toUpperCase() === 'P' && enPassantTarget && row === enPassantTarget.row && col === enPassantTarget.col) {
-                //Determinar direção do ataque
-                const captureRow = piece === 'P' ? row + 1: row - 1;
-                board[captureRow][col] = undefined;
-            }
-
-            updateEnPassantTarget(piece, fromRow, row, col);
-              
-            // Se a peça movida for o rei, marque que ele se moveu  
-            if (piece.toUpperCase() === 'K') {
-                if (piece === 'K') {//rei branco
-                    whiteKingMoved = true;
-                } else { // rei preto = 'k'
-                    blackKingMoved = true;
-                }
-            }
-
-            if (piece.toUpperCase() === 'R') {
-                if (fromRow === 7 && fromCol === 0) whiteRookMovedLeft = true;
-                if (fromRow === 7 && fromCol === 7) whiteRookMovedRight = true;
-                if (fromRow === 0 && fromCol === 0) blackRookMovedLeft = true;
-                if (fromRow === 0 && fromCol === 7) blackRookMovedRight = true;
-            }
-
-            // Se for um movimento de roque (o rei se move duas casas na horizontal)
-            if (piece.toUpperCase() === 'K' && Math.abs(col - fromCol) === 2) {
-                // Roque curto: o rei se move para a direita (col destino maior que a origem)
-                if (piece === 'K') {
-                    whiteHasCastled = true;
-                } else {
-                     blackHasCastled = true;
-                    }
-
-                if (col > fromCol) {
-                    // A torre na extrema direita (geralmente na coluna 7) deve ir para a casa imediatamente à esquerda do novo rei
-                    board[fromRow][fromCol + 1] = board[fromRow][7];
-                    board[fromRow][7] = undefined;
-
-                    //Marcar a torre da direita como tendo se movido
-                    if (piece === 'K') {
-                        whiteRookMovedRight = true;
-                    } else {
-                        blackRookMovedRight = true;
-                    }
-                } else { // Roque longo: o rei se move para a esquerda
-                    // A torre na extrema esquerda (geralmente na coluna 0) deve ir para a casa imediatamente à direita do novo rei
-                    board[fromRow][fromCol - 1] = board[fromRow][0];
-                    board[fromRow][0] = undefined;
-
-                    //Marcar a torre da esquerda como tendo se movido
-                    if (piece === 'K') {
-                        whiteRookMovedLeft = true;
-                    } else {
-                        blackRookMovedLeft = true;
-                    }
-                }
-            }
-
-            const moveString = `${String.fromCharCode(97 + fromCol)}${8 - fromRow}${String.fromCharCode(97 + col)}${8 - row}`;
-            moveHistory.push(moveString);
-            // Após registrar a jogada no histórico, imprima o histórico completo no console.
-            // Isso ajuda a depurar e acompanhar as jogadas executadas no jogo.
-            try {
-                // Usa window.moveHistory se definido; caso contrário, usa moveHistory local
-                const hist = Array.isArray(window.moveHistory) ? window.moveHistory : moveHistory;
-                console.log('Histórico de lances:', hist.join(', '));
-            } catch (e) {
-                // Se console ou window não estiverem definidos, simplesmente ignore
-            }
-           
-
-            // Remove a seleção da peça
-            selectedPiece = null;
-
-            renderBoard();
-
-            // Verificar se é promoção de peão
-        if ((piece === 'P' && row === 0) || (piece === 'p' && row === 7)) {
-            promotionPending = true;
-            promotionSquare = {row, col};
-            showPromotionModal(piece === 'P' ? 'white' : 'black');
-            return; // Pausar o fluxo até a escolha da promoção
-        }
-            const opponentColor = currentTurn === 'white' ? 'black' : 'white';
-           
-            if(isCheckmate(opponentColor, board)){ // Verifica se foi xeque-mate
-                return; // Encerra o jogo
-            }
-            announceCheck(opponentColor); // Anuncia xeque para o oponente
-            
-            switchTurn(); 
-            
-        } else {
-            console.log("Movimento inválido para a peça selecionada.");
-            // Mantém a peça selecionada para tentar outro movimento
-        }
-    } 
-    // Se não tem peça selecionada
-    else {
-        // Verifica se a célula clicada tem uma peça do jogador atual
-        const piece = board[row][col];
-        if (piece !== undefined) {
-            const isWhitePiece = piece === piece.toUpperCase();
-            const isPlayerTurnWhite = currentTurn === 'white';
-            
-            if ((isWhitePiece && isPlayerTurnWhite) || (!isWhitePiece && !isPlayerTurnWhite)) {
-                // Verifica se o rei está em xeque e se o jogador está tentando mover outra peça
-                const kingInCheck = isKingInCheck(currentTurn, board);
-                if(kingInCheck && piece.toUpperCase() !=='K') {
-                    // Se o rei está em xeque, só pode mover o rei ou bloquear o xeque
-                    // A verificação exata será feita em isLegalMove, mas podemos alertar
-                    console.log("Rei em xeque! Você deve mover o rei ou bloquear o ataque.")
-                }
-                selectedPiece = { row, col };
-                renderBoard(); // Renderiza novamente para destacar a peça selecionada
-            } else {
-                console.log("Não é o seu turno!");
-            }
-        }
+    // Clicou em outra peça do mesmo lado: muda seleção
+    const clickedPiece = board[row][col];
+    if (clickedPiece !== undefined) {
+      const isWhitePiece = clickedPiece === clickedPiece.toUpperCase();
+      const isPlayerTurnWhite = currentTurn === 'white';
+      if ((isWhitePiece && isPlayerTurnWhite) || (!isWhitePiece && !isPlayerTurnWhite)) {
+        selectedPiece = { row, col };
+        renderBoard();
+        return;
+      }
     }
+
+    // Tenta o movimento
+    if (isLegalMove(piece, fromRow, fromCol, row, col, board)) {
+      // ► MOVEMOS O PLY AQUI (só quando há lance de verdade)
+      ply++;
+      if (typeof window !== 'undefined') window.ply = ply;
+
+      // Limpa seleção antes de animar
+      selectedPiece = null;
+
+      // ► ANIMA + APLICA o lance (cuida de captura, en passant, roque, promoção, render e switchTurn)
+      __animando = true;
+      try {
+        await window.animateAndApplyMove(
+          { from: { row: fromRow, col: fromCol }, to: { row, col }, piece },
+          { duration: 280, easing: 'ease-in-out' }
+        );
+        // LOG do histórico (mantém o formato que você usava)
+        try {
+            const hist = Array.isArray(window.moveHistory) ? window.moveHistory : moveHistory;
+            console.log('Histórico de lances:', hist.join(', '));
+        } catch (_) {}
+      } finally {
+        __animando = false;
+      }
+      // Nada mais aqui: animateAndApplyMove já chamou renderBoard(), switchTurn(), etc.
+      return;
+    } else {
+      console.log("Movimento inválido para a peça selecionada.");
+      // mantém a seleção para tentar outro lance
+    }
+
+  } else {
+    // Nenhuma peça selecionada: tenta selecionar uma peça do lado correto
+    const piece = board[row][col];
+    if (piece !== undefined) {
+      const isWhitePiece = piece === piece.toUpperCase();
+      const isPlayerTurnWhite = currentTurn === 'white';
+      if ((isWhitePiece && isPlayerTurnWhite) || (!isWhitePiece && !isPlayerTurnWhite)) {
+        const kingInCheck = isKingInCheck(currentTurn, board);
+        if (kingInCheck && piece.toUpperCase() !== 'K') {
+          console.log("Rei em xeque! Você deve mover o rei ou bloquear o ataque.");
+        }
+        selectedPiece = { row, col };
+        renderBoard(); // destaca seleção
+      } else {
+        console.log("Não é o seu turno!");
+      }
+    }
+  }
 }
+
 
 function findKing(color, boardState) { // Adiciona boardState
 //  console.log("Procurando rei", color);
@@ -473,6 +424,47 @@ function announceCheck(color) {
     // Mensagem noraml se não for xeque
     updateGameMessage(`Turno das ${currentTurn === 'white' ? 'Brancas' : 'Pretas'}`);
     return false;
+}
+
+/**
+ * Mostra dicas de jogadas ao usuário utilizando o motor Stockfish.  
+ * Esta função solicita ao motor uma lista dos melhores lances (top 3, por padrão)
+ * sem executá-los no tabuleiro.  As dicas são exibidas no elemento
+ * #hints no painel de informações.  A função pode ser chamada via o
+ * botão "Mostrar dica".
+ */
+async function showHint() {
+    // Garante que a IA esteja inicializada no nível actual
+    if (typeof window.getHintMovesFromStockfish !== 'function') {
+        console.warn('Função getHintMovesFromStockfish não está disponível.');
+        return;
+    }
+    // Número de dicas a solicitar; podemos ajustar conforme desejado
+    const numHints = 3;
+    // Exibir mensagem temporária enquanto calcula
+    const hintDiv = document.getElementById('hints');
+    if (hintDiv) {
+        hintDiv.textContent = 'Calculando dicas...';
+    }
+    try {
+        const moves = await window.getHintMovesFromStockfish(numHints);
+        if (Array.isArray(moves) && moves.length > 0) {
+            // Converte as strings UCI (e2e4) para formato amigável (e2-e4)
+            const formatted = moves.map(m => m.slice(0, 2) + '-' + m.slice(2)).join(', ');
+            if (hintDiv) {
+                hintDiv.textContent = formatted;
+            }
+        } else {
+            if (hintDiv) {
+                hintDiv.textContent = 'Nenhuma dica disponível.';
+            }
+        }
+    } catch (e) {
+        console.error('Erro ao obter dicas:', e);
+        if (hintDiv) {
+            hintDiv.textContent = 'Erro ao calcular dicas';
+        }
+    }
 }
 
 
@@ -586,3 +578,53 @@ function isLegalMove(piece, fromRow, fromCol, toRow, toCol, boardState, move ={}
 }
 // Chama a função de inicialização do tabuleiro quando a página carrega
 initBoard();
+
+// ---------------------------------------------------------------------------
+// Compatibilidade com a IA e detecção de xeque-mate
+//
+// Algumas rotinas externas (como rei.js) esperam que exista uma função
+// global `generateAllLegalMoves(color, boardState)` para listar todos
+// os movimentos legais de uma cor.  Em versões anteriores isso não estava
+// disponível, causando erros como "ReferenceError: generateAllLegalMoves
+// is not defined".  Se não houver uma implementação global, definimos
+// uma função básica que itera por todas as peças do `boardState` e usa
+// isLegalMove() para verificar cada destino possível.  A função também
+// expõe isLegalMove() no objeto window, caso seja necessária por outros
+// módulos.
+
+// Expõe isLegalMove globalmente se ainda não estiver definido.  Isso
+// permite que outras partes do código verifiquem a legalidade de um
+// movimento sem depender do escopo desta função.
+if (typeof window !== 'undefined' && typeof window.isLegalMove === 'undefined') {
+    window.isLegalMove = isLegalMove;
+}
+
+// Define generateAllLegalMoves somente se ainda não existir.  Esta
+// implementação percorre o tabuleiro fornecido (boardState) e gera
+// todos os movimentos básicos que não deixam o próprio rei em xeque.
+if (typeof window !== 'undefined' && typeof window.generateAllLegalMoves === 'undefined') {
+    window.generateAllLegalMoves = function(color, boardState) {
+        const moves = [];
+        for (let r = 0; r < 8; r++) {
+            for (let c = 0; c < 8; c++) {
+                const piece = boardState[r][c];
+                if (!piece) continue;
+                const pieceColor = piece === piece.toUpperCase() ? 'white' : 'black';
+                if (pieceColor !== color) continue;
+                for (let rr = 0; rr < 8; rr++) {
+                    for (let cc = 0; cc < 8; cc++) {
+                        if (r === rr && c === cc) continue;
+                        try {
+                            if (isLegalMove(piece, r, c, rr, cc, boardState)) {
+                                moves.push({ from: { row: r, col: c }, to: { row: rr, col: cc }, piece: piece });
+                            }
+                        } catch (_) {
+                            // ignora erros de verificação; simplesmente não adiciona o movimento
+                        }
+                    }
+                }
+            }
+        }
+        return moves;
+    };
+}

@@ -10,6 +10,8 @@
     <meta charset="UTF-8">
     <title>Jogo de Xadrez em JavaScript</title>
     <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="pieces_cburnett.css">
+
 </head>
 <body>
     <h1>Jogo de Xadrez em JavaScript</h1>
@@ -31,23 +33,47 @@
             <div id="game-messages">Jogo Iniciado. Brancas começam</div>
         </div>
         <div id="difficulty-selector">
-            <h3>Nível da IA</h3>
+            <h3>Nível da IA (Rating)</h3>
+            <!-- Cada opção representa um rating aproximado para o motor.  
+                 Selecionar um rating ajusta a profundidade de busca. -->
             <div class="difficulty-option">
-                <input type="radio" id="level1" name="difficulty" value="1" checked>
-                <label for="level1">1 (Aleatório)</label>
+                <input type="radio" id="rating1000" name="difficulty" value="1000" checked>
+                <label for="rating1000">1000</label>
             </div>
             <div class="difficulty-option">
-                <input type="radio" id="level2" name="difficulty" value="2">
-                <label for="level2">2 (Gulosa)</label>
+                <input type="radio" id="rating1200" name="difficulty" value="1200">
+                <label for="rating1200">1200</label>
             </div>
             <div class="difficulty-option">
-                <input type="radio" id="level3" name="difficulty" value="3">
-                <label for="level3">3 (Minimax)</label>
+                <input type="radio" id="rating1400" name="difficulty" value="1400">
+                <label for="rating1400">1400</label>
             </div>
             <div class="difficulty-option">
-                <input type="radio" id="level4" name="difficulty" value="4">
-                <label for="level4">4 (Avançado)</label>
+                <input type="radio" id="rating1600" name="difficulty" value="1600">
+                <label for="rating1600">1600</label>
             </div>
+            <div class="difficulty-option">
+                <input type="radio" id="rating1800" name="difficulty" value="1800">
+                <label for="rating1800">1800</label>
+            </div>
+            <div class="difficulty-option">
+                <input type="radio" id="rating2000" name="difficulty" value="2000">
+                <label for="rating2000">2000</label>
+            </div>
+            <div class="difficulty-option">
+                <input type="radio" id="rating2200" name="difficulty" value="2200">
+                <label for="rating2200">2200</label>
+            </div>
+            <div class="difficulty-option">
+                <input type="radio" id="rating2400" name="difficulty" value="2400">
+                <label for="rating2400">2400</label>
+            </div>
+        </div>
+        <!-- Container para dicas de jogadas -->
+        <div id="hint-container">
+            <h3>Dica(s)</h3>
+            <div id="hints">Nenhuma dica disponível.</div>
+            <button id="hintButton">Mostrar dica</button>
         </div>
         </div>
     </div>    
@@ -73,12 +99,16 @@
     <script src="rainha.js"></script>
     <script src="rei.js"></script>
     <script src="main.js"></script>
+    <script src="sliding-move.js"></script>
     <script src="IA_stockfish.js"></script>
+
     <!-- O arquivo stockfish.js é carregado pelo Web Worker dentro de IA_stockfish.js -->
     
     
     
     
+
+
     
      
     
