@@ -1,0 +1,70 @@
+﻿<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <title>Jogo de Xadrez em JavaScript</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <h1>Jogo de Xadrez em JavaScript</h1>
+  <div class="game-container">
+    <div class="chessboard-container">
+      <table class="chessboard"></table>
+      <button id="cancelButton">Cancelar Movimento</button>
+    </div>
+
+    <div class="info-panel">
+      <div id="message-board">
+        <h2>Situacao do Jogo</h2>
+        <div id="game-messages">Jogo iniciado. Brancas comecam</div>
+      </div>
+      <div id="difficulty-selector">
+        <h3>Nivel da IA</h3>
+        <div class="difficulty-option">
+          <input type="radio" id="level1" name="difficulty" value="1" checked>
+          <label for="level1">1 (Aleatorio)</label>
+        </div>
+        <div class="difficulty-option">
+          <input type="radio" id="level2" name="difficulty" value="2">
+          <label for="level2">2 (Gulosa)</label>
+        </div>
+        <div class="difficulty-option">
+          <input type="radio" id="level3" name="difficulty" value="3">
+          <label for="level3">3 (Minimax)</label>
+        </div>
+        <div class="difficulty-option">
+          <input type="radio" id="level4" name="difficulty" value="4">
+          <label for="level4">4 (Avancado)</label>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="promotion-modal" class="modal">
+    <div class="modal-content">
+      <h2>Promocao de peao</h2>
+      <p>Escolha uma peca para a promocao:</p>
+      <div class="promotion-options">
+        <div class="promotion-option" data-piece="Q">&#9813;</div>
+        <div class="promotion-option" data-piece="R">&#9814;</div>
+        <div class="promotion-option" data-piece="B">&#9815;</div>
+        <div class="promotion-option" data-piece="N">&#9816;</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    if (typeof lockdown === 'function') {
+      lockdown({ noTameDate: true, noTameMath: true });
+    }
+  </script>
+  <script src="peoes.js"></script>
+  <script src="torres.js"></script>
+  <script src="cavalos.js"></script>
+  <script src="bispos.js"></script>
+  <script src="rainha.js"></script>
+  <script src="rei.js"></script>
+  <script src="main1.js"></script>
+  <script src="IA.js"></script>
+</body>
+</html>

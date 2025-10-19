@@ -34,48 +34,58 @@ function isPathSafeForKing(positions, kingPiece, boardState) {
 }
 
 function isLegalCastleMove(piece, fromRow, fromCol, toRow, toCol, boardState) {
-    // Se o rei já se moveu, o roque não é permitido
-    if(piece === 'K' && whiteKingMoved) return false;
-    if(piece === 'k' && blackKingMoved) return false;
-
-    // Para roque curto
-    if (toCol === fromCol + 2 && fromRow === toRow) {
-        // Verifica a torre na posição esperada e se ela se moveu
-        if(piece ==='K' && whiteRookMovedRight) return false;
-        if(piece ==='k' && blackRookMovedRight) return false;
-        if (boardState[fromRow][7] === 'R' || boardState[fromRow][7] === 'r') {
-            if (isPathClear(fromRow, fromCol, toRow, toCol, boardState)) {
-                // Verifica se as casas pelas quais o rei passa estão seguras:
-                // Por exemplo, para roque curto, verifica [fromRow, fromCol], [fromRow, fromCol+1] e [fromRow, fromCol+2]
-                if (isPathSafeForKing([
-                        { row: fromRow, col: fromCol },
-                        { row: fromRow, col: fromCol + 1 },
-                        { row: fromRow, col: fromCol + 2 }
-                    ], piece, boardState)) {
-                    return true;
-                }
-            }
-        }
-    }
-    // Para roque longo
-    if (toCol === fromCol - 2 && fromRow === toRow) {
-        if(piece === 'K' && whiteRookMovedLeft) return false;
-        if(piece === 'k' && blackRookMovedLeft) return false;
-        if (boardState[fromRow][0] === 'R' || boardState[fromRow][0] === 'r') {
-            if (isPathClear(fromRow, fromCol, toRow, toCol, boardState)) {
-                // Para roque longo, verifica [fromRow, fromCol], [fromRow, fromCol-1] e [fromRow, fromCol-2]
-                if (isPathSafeForKing([
-                        { row: fromRow, col: fromCol },
-                        { row: fromRow, col: fromCol - 1 },
-                        { row: fromRow, col: fromCol - 2 }
-                    ], piece, boardState)) {
-                    return true;
-                }
-            }
-        }
-    }
+  // só rei movendo 2 colunas na mesma fileira
+  if ((piece !== 'K' && piece !== 'k') || fromRow !== toRow || Math.abs(toCol - fromCol) !== 2) {
     return false;
+  }
+
+  const isWhite = (piece === 'K');
+  const row = fromRow;
+  const goingShort = (toCol > fromCol);       // g-col (curto) ou c-col (longo)
+  const rookCol    = goingShort ? 7 : 0;      // torre direita/esquerda
+  const rookChar   = isWhite ? 'R' : 'r';
+
+  // 1) flags: rei e torre nunca se moveram (use as GLOBAIS)
+  if (isWhite ? !!window.whiteKingMoved : !!window.blackKingMoved) return false;
+  if (isWhite) {
+    if (goingShort && !!window.whiteRookMovedRight) return false;
+    if (!goingShort && !!window.whiteRookMovedLeft)  return false;
+  } else {
+    if (goingShort && !!window.blackRookMovedRight) return false;
+    if (!goingShort && !!window.blackRookMovedLeft)  return false;
+  }
+
+  // 2) a torre correta precisa existir
+  if (boardState[row][rookCol] !== rookChar) return false;
+
+  // 3) TODAS as casas entre rei e torre devem estar vazias
+  // curto: f,g  |  longo: d,c,b
+  if (goingShort) {
+    if (boardState[row][fromCol + 1] !== undefined) return false; // f
+    if (boardState[row][fromCol + 2] !== undefined) return false; // g (destino do rei)
+  } else {
+    if (boardState[row][fromCol - 1] !== undefined) return false; // d
+    if (boardState[row][fromCol - 2] !== undefined) return false; // c (destino do rei)
+    if (boardState[row][fromCol - 3] !== undefined) return false; // b
+  }
+
+  // 4) rei não pode estar em xeque nem cruzar/cair em casas atacadas
+  const pathCols = goingShort ? [fromCol, fromCol + 1, fromCol + 2]
+                              : [fromCol, fromCol - 1, fromCol - 2];
+
+  if (typeof isSquareAttacked === 'function') {
+    const color = isWhite ? 'white' : 'black';
+    for (const c of pathCols) {
+      if (isSquareAttacked(color, row, c, boardState)) return false;
+    }
+  } else if (typeof isPathSafeForKing === 'function') {
+    const path = pathCols.map(c => ({ row, col: c }));
+    if (!isPathSafeForKing(path, piece, boardState)) return false;
+  }
+
+  return true;
 }
+
 
 function isFriendly(piece, color) {
     if (!piece) return false;

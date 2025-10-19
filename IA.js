@@ -1,7 +1,7 @@
 // Em ia.js, no topo do arquivo
 
-// NOTA: Estas tabelas são para as peças BRANCAS. Para as pretas, nós vamos inverter o índice da linha.
-// Valores retirados de wikis de programação de xadrez e simplificados.
+// NOTA: Estas tabelas sAo para as peAas BRANCAS. Para as pretas, nAs vamos inverter o Andice da linha.
+// Valores retirados de wikis de programaAAo de xadrez e simplificados.
 
 const pawnPST = [
     [0,  0,  0,  0,  0,  0,  0,  0],
@@ -58,7 +58,7 @@ const queenPST = [
     [-20,-10,-10, -5, -5,-10,-10,-20]
 ];
 
-// O valor do rei muda drasticamente entre o início/meio do jogo e o final
+// O valor do rei muda drasticamente entre o inAcio/meio do jogo e o final
 const kingPST = [ // Abertura e Meio-jogo
     [-30,-40,-40,-50,-50,-40,-40,-30],
     [-30,-40,-40,-50,-50,-40,-40,-30],
@@ -72,59 +72,84 @@ const kingPST = [ // Abertura e Meio-jogo
 
 
 
-// [profundidade][índice] -> armazena até 2 "killer moves" por profundidade
+// [profundidade][Andice] -> armazena atA 2 "killer moves" por profundidade
 const killerMoves = Array(10).fill(null).map(() => [null, null]);
 
 const openingBook = new Map();
 
 // --- LINHA PRINCIPAL DA ABERTURA RUY LOPEZ (VARIANTE MORPHY) ---
 
-// 1. Brancas: e4.  Histórico: "e2e4"
+// 1. Brancas: e4.  HistArico: "e2e4"
 //    IA responde: e5
 openingBook.set("e2e4", { from: { row: 1, col: 4 }, to: { row: 3, col: 4 } }); 
 
-// 2. Brancas: Nf3. Histórico: "e2e4,e7e5,g1f3"
+// 2. Brancas: Nf3. HistArico: "e2e4,e7e5,g1f3"
 //    IA responde: Nc6
 openingBook.set("e2e4,e7e5,g1f3", { from: { row: 0, col: 1 }, to: { row: 2, col: 2 } });
 
-// 3. Brancas: Bb5. Histórico: "e2e4,e7e5,g1f3,b8c6,f1b5"
+// 3. Brancas: Bb5. HistArico: "e2e4,e7e5,g1f3,b8c6,f1b5"
 //    IA responde: a6
 openingBook.set("e2e4,e7e5,g1f3,b8c6,f1b5", { from: { row: 1, col: 0 }, to: { row: 2, col: 0 } });
 
-// 4. Brancas: Ba4. Histórico: "e2e4,e7e5,g1f3,b8c6,f1b5,a7a6,b5a4"
+// 4. Brancas: Ba4. HistArico: "e2e4,e7e5,g1f3,b8c6,f1b5,a7a6,b5a4"
 //    IA responde: Nf6
 openingBook.set("e2e4,e7e5,g1f3,b8c6,f1b5,a7a6,b5a4", { from: { row: 0, col: 6 }, to: { row: 2, col: 5 } });
 
-// 5. Brancas: O-O (Roque). Histórico: "...e1g1"
+// 5. Brancas: O-O (Roque). HistArico: "...e1g1"
 //    IA responde: Be7
 openingBook.set("e2e4,e7e5,g1f3,b8c6,f1b5,a7a6,b5a4,g8f6,e1g1", { from: { row: 0, col: 5 }, to: { row: 1, col: 4 } });
 
-// 6. Brancas: Re1. Histórico: "...f1e1"
+// 6. Brancas: Re1. HistArico: "...f1e1"
 //    IA responde: b5
 openingBook.set("e2e4,e7e5,g1f3,b8c6,f1b5,a7a6,b5a4,g8f6,e1g1,f8e7,f1e1", { from: { row: 1, col: 1 }, to: { row: 3, col: 1 } });
 
-// 7. Brancas: Bb3. Histórico: "...a4b3"
+// 7. Brancas: Bb3. HistArico: "...a4b3"
 //    IA responde: O-O (Roque pequeno das pretas)
 openingBook.set("e2e4,e7e5,g1f3,b8c6,f1b5,a7a6,b5a4,g8f6,e1g1,f8e7,f1e1,b7b5,a4b3", { type: 'castle-short' });
 
 // --- OUTRAS LINHAS DE ABERTURA ---
 openingBook.set("d2d4", { from: { row: 1, col: 3 }, to: { row: 3, col: 3 } }); // 1. d4 -> Resposta: d5
-// ... você pode adicionar mais linhas aqui ...
-// Precisamos de uma forma de registrar o histórico de jogadas
+// ... vocA pode adicionar mais linhas aqui ...
+// Precisamos de uma forma de registrar o histArico de jogadas
 let moveHistory = [];
 
-// Tabela de Transposição para armazenar posições já calculadas
+// Tabela de TransposiAAo para armazenar posiAAes jA calculadas
 const transpositionTable = new Map();
 
-// Zobrist Hashing: uma forma de dar um ID (hash) único para cada posição do tabuleiro.
-// Não se preocupe com os detalhes, apenas saiba que isso cria uma "impressão digital" para cada posição.
+// Zobrist Hashing: uma forma de dar um ID (hash) Anico para cada posiAAo do tabuleiro.
+// NAo se preocupe com os detalhes, apenas saiba que isso cria uma "impressAo digital" para cada posiAAo.
 const pieceKeys = {};
 const turnKey = Math.floor(Math.random() * Number.MAX_SAFE_INTEGER);
 
+const getNow = (typeof performance !== 'undefined' && performance.now) ? () => performance.now() : () => Date.now();
+let searchDeadline = Number.POSITIVE_INFINITY;
+let maxNodes = Number.POSITIVE_INFINITY;
+let nodesVisited = 0;
+
+function resetSearchLimits(timeBudgetMs, nodeBudget) {
+    if (typeof timeBudgetMs === 'number' && timeBudgetMs > 0) {
+        searchDeadline = getNow() + timeBudgetMs;
+    } else {
+        searchDeadline = Number.POSITIVE_INFINITY;
+    }
+    if (typeof nodeBudget === 'number' && nodeBudget > 0) {
+        maxNodes = nodeBudget;
+    } else {
+        maxNodes = Number.POSITIVE_INFINITY;
+    }
+    nodesVisited = 0;
+}
+
+function timeExceeded() {
+    if (Number.isFinite(maxNodes) && nodesVisited >= maxNodes) return true;
+    if (Number.isFinite(searchDeadline) && getNow() >= searchDeadline) return true;
+    return false;
+}
+
 /**
- * Cria uma cópia profunda e correta do tabuleiro, preservando 'undefined'.
+ * Cria uma cApia profunda e correta do tabuleiro, preservando 'undefined'.
  * @param {Array<Array<string>>} board - O tabuleiro a ser copiado.
- * @returns {Array<Array<string>>} Uma nova instância do tabuleiro.
+ * @returns {Array<Array<string>>} Uma nova instAncia do tabuleiro.
  */
 function deepCopyBoard(board) {
     const newBoard = [];
@@ -145,20 +170,20 @@ function countRepetitionsInLine(hash, line) {
 
 /**
  * Ordena os movimentos para otimizar a poda Alfa-Beta.
- * A heurística mais simples e eficaz é verificar capturas primeiro.
+ * A heurAstica mais simples e eficaz A verificar capturas primeiro.
  * @param {Array<object>} moves - A lista de movimentos a ser ordenada.
- * @param {Array<Array<string>>} board - O tabuleiro para verificar se um lance é captura.
+ * @param {Array<Array<string>>} board - O tabuleiro para verificar se um lance A captura.
  * @returns {Array<object>} A lista de movimentos ordenada.
  */
 // Em IA.js
-function orderMoves(moves, board, depth) { // Adiciona 'depth' como parâmetro
+function orderMoves(moves, board, depth) { // Adiciona 'depth' como parAmetro
     const scoredMoves = moves.map(move => {
         let score = 0;
         const targetPiece = board[move.to.row][move.to.col];
 
-        if (targetPiece !== undefined) { // É uma captura
+        if (targetPiece !== undefined) { // A uma captura
             score = 10 * Math.abs(pieceValues[targetPiece]) - Math.abs(pieceValues[move.piece]);
-        } else { // Não é captura, vamos ver se é um "killer move"
+        } else { // NAo A captura, vamos ver se A um "killer move"
             if (killerMoves[depth][0] && areMovesEqual(move, killerMoves[depth][0])) {
                 score = 90; // Prioridade alta para o primeiro killer
             } else if (killerMoves[depth][1] && areMovesEqual(move, killerMoves[depth][1])) {
@@ -172,7 +197,7 @@ function orderMoves(moves, board, depth) { // Adiciona 'depth' como parâmetro
     return scoredMoves.map(sm => sm.move);
 }
 
-// Nova função auxiliar para comparar objetos de movimento
+// Nova funAAo auxiliar para comparar objetos de movimento
 function areMovesEqual(move1, move2) {
     return move1.from.row === move2.from.row &&
            move1.from.col === move2.from.col &&
@@ -181,19 +206,19 @@ function areMovesEqual(move1, move2) {
 }
 
 /**
- * Avalia a segurança do rei, penalizando posições onde o rei está exposto.
+ * Avalia a seguranAa do rei, penalizando posiAAes onde o rei estA exposto.
  * @param {number} kingRow - Linha do rei.
  * @param {number} kingCol - Coluna do rei.
  * @param {string} kingColor - 'white' ou 'black'.
  * @param {Array<Array<string>>} board - O tabuleiro.
- * @returns {number} Uma pontuação de penalidade (sempre 0 ou negativa).
+ * @returns {number} Uma pontuaAAo de penalidade (sempre 0 ou negativa).
  */
 function evaluateKingSafety(kingRow, kingCol, kingColor, board) {
     let penalty = 0;
     const enemyColor = kingColor === 'white' ? 'black' : 'white';
 
-    // Heurística simples: Verifica as 8 casas ao redor do rei.
-    // Reis expostos são um grande problema.
+    // HeurAstica simples: Verifica as 8 casas ao redor do rei.
+    // Reis expostos sAo um grande problema.
     const surroundingSquares = [
         [-1, -1], [-1, 0], [-1, 1],
         [0, -1],           [0, 1],
@@ -228,7 +253,7 @@ function generateAllLegalMoves(color, currentBoard) {
         for (let c = 0; c < 8; c++) {
             const piece = currentBoard[r][c];
             if (piece && playerPieces.includes(piece)) {
-                // Em vez de um loop 8x8 aqui, vamos gerar movimentos específicos
+                // Em vez de um loop 8x8 aqui, vamos gerar movimentos especAficos
                 const movesForPiece = getMovesForPiece(piece, r, c, currentBoard);
                 legalMoves.push(...movesForPiece);
             }
@@ -237,37 +262,37 @@ function generateAllLegalMoves(color, currentBoard) {
     return legalMoves;
 }
 
-// NOVA FUNÇÃO AUXILIAR: Gera lances para uma peça específica
+// NOVA FUNAAO AUXILIAR: Gera lances para uma peAa especAfica
 function getMovesForPiece(piece, r, c, board) {
     const moves = [];
     const pieceType = piece.toLowerCase();
 
     const generate = (promoPiece = null) => {
-        // Gera o objeto de movimento, incluindo promoção se houver
+        // Gera o objeto de movimento, incluindo promoAAo se houver
         return (toRow, toCol) => {
             const move = { piece, from: { row: r, col: c }, to: { row: toRow, col: toCol } };
             if (promoPiece) move.promotion = promoPiece;
 
-            // A validação final de segurança continua essencial
+            // A validaAAo final de seguranAa continua essencial
             if (isLegalMove(piece, r, c, toRow, toCol, board, move)) {
                 moves.push(move);
             }
         };
     };
 
-    // Lógica de geração específica por peça
+    // LAgica de geraAAo especAfica por peAa
     if (pieceType === 'p') {
         const dir = (piece === 'P') ? -1 : 1;
         const startRow = (piece === 'P') ? 6 : 1;
         const promotionRow = (piece === 'P') ? 0 : 7;
         const promotions = (piece === 'P') ? ['Q', 'R', 'B', 'N'] : ['q', 'r', 'b', 'n'];
 
-        // Avanço de uma casa
+        // AvanAo de uma casa
         if (board[r + dir] && board[r + dir][c] === undefined) {
             if (r + dir === promotionRow) promotions.forEach(p => generate(p)(r + dir, c));
             else generate()(r + dir, c);
         }
-        // Avanço duplo
+        // AvanAo duplo
         if (r === startRow && board[r + dir][c] === undefined && board[r + 2 * dir][c] === undefined) {
             generate()(r + 2 * dir, c);
         }
@@ -295,13 +320,13 @@ function getMovesForPiece(piece, r, c, board) {
             let cr = r + dir[0], cc = c + dir[1];
             while (cr >= 0 && cr < 8 && cc >= 0 && cc < 8) {
                 generate()(cr, cc);
-                if (board[cr][cc] !== undefined) break; // Para peças deslizantes, pare se encontrar outra peça
-                if (!isSliding) break; // Para o rei, só anda uma casa
+                if (board[cr][cc] !== undefined) break; // Para peAas deslizantes, pare se encontrar outra peAa
+                if (!isSliding) break; // Para o rei, sA anda uma casa
                 cr += dir[0];
                 cc += dir[1];
             }
         });
-        // Lógica de Roque para o Rei
+        // LAgica de Roque para o Rei
         if(pieceType === 'k') generate()(r, c+2), generate()(r, c-2);
     } else if (pieceType === 'n') {
         const knightMoves = [[-2, -1], [-2, 1], [2, -1], [2, 1], [-1, -2], [-1, 2], [1, -2], [1, 2]];
@@ -316,12 +341,12 @@ function getMovesForPiece(piece, r, c, board) {
 
 // Dentro de ia.js
 
-// Lógica do Nível 1: Encontra um movimento aleatório
+// LAgica do NAvel 1: Encontra um movimento aleatArio
 function findRandomMove(allMoves) {
     return allMoves[Math.floor(Math.random() * allMoves.length)];
 }
 
-// Lógica do Nível 2: Encontra o movimento "guloso"
+// LAgica do NAvel 2: Encontra o movimento "guloso"
 function findGreedyMove(allMoves, board) {
     let bestMove = null;
     let bestScore = -Infinity; // A IA (preta) quer maximizar o score
@@ -332,180 +357,145 @@ function findGreedyMove(allMoves, board) {
         tempBoard[move.to.row][move.to.col] = move.piece;
         tempBoard[move.from.row][move.from.col] = undefined;
 
-        const score = evaluateBoard(tempBoard); // Você já tem a função evaluateBoard
+        const score = evaluateBoard(tempBoard); // VocA jA tem a funAAo evaluateBoard
 
         if (score > bestScore) {
             bestScore = score;
             bestMove = move;
         }
     }
-    // Se nenhum movimento melhora o score, retorna um aleatório para não travar
+    // Se nenhum movimento melhora o score, retorna um aleatArio para nAo travar
     return bestMove || findRandomMove(allMoves);
 }
 
 
 // Em IA.js
 function makeComputerMove() {
-    // Limpa a memória da busca anterior antes de começar a nova
-    transpositionTable.clear(); 
+    transpositionTable.clear();
 
     if (gameOver || currentTurn !== 'black') return;
-    
-    ply++; // variável ply (meio lance) implementada para contagem de lances
-   
 
-    // ----- LÓGICA DO LIVRO DE ABERTURAS (VERSÃO ATUALIZADA) -----
+    ply++; // tracking half-moves
+
     const historyKey = moveHistory.join(',');
-    console.log("Procurando no livro de aberturas com a chave:", historyKey);
+    console.log('Procurando no livro de aberturas com a chave:', historyKey);
 
     if (openingBook.has(historyKey)) {
         const bookMove = openingBook.get(historyKey);
-        console.log("Jogada encontrada no livro!", bookMove);
+        console.log('Jogada encontrada no livro!', bookMove);
 
-        // VERIFICA SE É UM ROQUE
         if (bookMove.type === 'castle-short') {
-        const row = 0; // O roque das pretas é na linha 0
-        
-            // Move o rei de e8 para g8
+            const row = 0;
             board[row][6] = board[row][4];
             board[row][4] = undefined;
-        
-            // Move a torre de h8 para f8
             board[row][5] = board[row][7];
             board[row][7] = undefined;
-
-            // Atualiza as flags de estado do jogo
             blackKingMoved = true;
             blackHasCastled = true;
-        
-            // Registra o lance no histórico
-            moveHistory.push("e8g8");
-
-        } else { // SE FOR UMA JOGADA NORMAL
+            moveHistory.push('e8g8');
+        } else {
             const { from, to } = bookMove;
             const piece = board[from.row][from.col];
-
             board[to.row][to.col] = piece;
             board[from.row][from.col] = undefined;
-        
             updateEnPassantTarget(piece, from.row, to.row, to.col);
-
             const moveString = `${String.fromCharCode(97 + from.col)}${8 - from.row}${String.fromCharCode(97 + to.col)}${8 - to.row}`;
             moveHistory.push(moveString);
         }
-    
-        // Finaliza o turno (comum para ambos os casos)
+
         renderBoard();
         currentTurn = 'white';
-        updateGameMessage("Sua vez (Brancas)");
+        updateGameMessage('Sua vez (Brancas)');
         announceCheck();
-        return; // Sai da função, pois já jogou
-    }
-// ----- FIM DA LÓGICA DO LIVRO -----
-    if (openingBook.has(historyKey)) {
-        const bookMove = openingBook.get(historyKey);
-        const { from, to } = bookMove;
-        const piece = board[from.row][from.col];
-
-        console.log("Jogada encontrada no livro!", bookMove);
-        board[to.row][to.col] = piece;
-        board[from.row][from.col] = undefined;
-        
-        // Atualiza o en passant após a jogada do livro
-        updateEnPassantTarget(piece, from.row, to.row, to.col);
-
-        const moveString = `${String.fromCharCode(97 + from.col)}${8 - from.row}${String.fromCharCode(97 + to.col)}${8 - to.row}`;
-        moveHistory.push(moveString);
-        
-        renderBoard();
-        currentTurn = 'white';
-        updateGameMessage("Sua vez (Brancas)");
-        announceCheck();
-        return; // Sai da função, pois já jogou
-    }
-    // ----- FIM DA LÓGICA DO LIVRO -----
-    
-    // Se não estiver no livro, a IA "pensa"
-    const allMoves = generateAllLegalMoves('black', board);
-
-    if (allMoves.length === 0) {
-        console.log("Fim de jogo! A IA não tem movimentos.");
         return;
     }
 
-    let chosenMove;
-    let depth; 
-    const maxDepth = aiDifficulty; // Usamos o nível de dificuldade como profundidade máxima
-    console.log(`IA Nível ${maxDepth} (Alfa-Beta) está jogando...`);
-
-    // Loop de aprofundamento iterativo
-    for (let currentDepth = 1; currentDepth <= maxDepth; currentDepth++) {
-        const bestMoveForDepth = findBestMoveMinimax(board, currentDepth);
-        if (bestMoveForDepth) {
-            chosenMove = bestMoveForDepth; // Guarda o melhor lance encontrado nesta profundidade
-        }
-        console.log(`Profundidade ${currentDepth} concluída. Melhor lance até agora:`, chosenMove);
+    const allMoves = generateAllLegalMoves('black', board);
+    if (allMoves.length === 0) {
+        console.log('Fim de jogo! A IA nao tem movimentos.');
+        return;
     }
 
-    console.log("IA escolheu o movimento final:", chosenMove);
+    let chosenMove = null;
 
-    // Roteador de Dificuldade
+    if (aiDifficulty >= 3) {
+        const depthTarget = aiDifficulty >= 4 ? Math.min(4 + Math.max(aiDifficulty - 4, 0), 6) : 3;
+        const baseBudget = aiDifficulty >= 4 ? 1400 : 900;
+        const extraBudget = Math.max(0, aiDifficulty - 4) * 250;
+        const nodeBudget = aiDifficulty >= 4 ? 60000 + Math.max(0, aiDifficulty - 4) * 15000 : 45000;
+        resetSearchLimits(baseBudget + extraBudget, nodeBudget);
+
+        for (let currentDepth = 1; currentDepth <= depthTarget; currentDepth++) {
+            if (timeExceeded()) break;
+            const bestMoveForDepth = findBestMoveMinimax(board, currentDepth);
+            if (bestMoveForDepth) {
+                chosenMove = bestMoveForDepth;
+            }
+            console.log(`Profundidade ${currentDepth} concluida. Melhor lance ate agora:`, chosenMove);
+            if (timeExceeded()) break;
+        }
+    } else {
+        resetSearchLimits(null, null);
+    }
+
     switch (aiDifficulty) {
         case 1:
-            console.log("IA Nível 1 (Aleatório) está jogando...");
+            console.log('IA Nivel 1 (Aleatorio) esta jogando...');
             chosenMove = findRandomMove(allMoves);
             break;
         case 2:
-            console.log("IA Nível 2 (Gulosa) está jogando...");
+            console.log('IA Nivel 2 (Gulosa) esta jogando...');
             chosenMove = findGreedyMove(allMoves, board);
             break;
-        case 3:
-            depth = 3;
-            console.log(`IA Nível 3 (Minimax, profundidade ${depth}) está jogando...`);
-            chosenMove = findBestMoveMinimax(board, depth);
-            break;
-        case 4:
-            depth = 4;
-            console.log(`IA Nível 4 (Alfa-Beta, profundidade ${depth}) está jogando...`);
-            chosenMove = findBestMoveMinimax(board, depth);
-            break;
         default:
-            chosenMove = findRandomMove(allMoves);
+            if (!chosenMove) {
+                const fallbackDepth = aiDifficulty === 3 ? 3 : 4;
+                const fallbackBudget = aiDifficulty >= 4 ? 1000 : 0;
+                const fallbackNodes = aiDifficulty >= 4 ? 40000 : Number.POSITIVE_INFINITY;
+                resetSearchLimits(fallbackBudget, fallbackNodes);
+                chosenMove = findBestMoveMinimax(board, fallbackDepth);
+            }
+            break;
     }
 
-    console.log("IA escolheu o movimento:", chosenMove);
+    console.log('IA escolheu o movimento final:', chosenMove);
+    resetSearchLimits(null, null);
+
+    if (!chosenMove) {
+        chosenMove = findRandomMove(allMoves);
+    }
 
     if (chosenMove) {
         const { piece, from, to } = chosenMove;
-        const capturedPiece = board[to.row][to.col]; // Guarde a peça antes de sobrescrevê-la
-        // ... (código que executa o movimento) ...
+        const capturedPiece = board[to.row][to.col]; // Guarde a peAa antes de sobrescrevA-la
+        // ... (cAdigo que executa o movimento) ...
 
         // ***** NOVO: ATUALIZA FLAGS SE A TORRE FOR CAPTURADA *****
         if (capturedPiece === 'R') { // A IA (preta) capturou uma torre branca
             if (to.row === 7 && to.col === 0) whiteRookMovedLeft = true;// [cite: 732]
             if (to.row === 7 && to.col === 7) whiteRookMovedRight = true;// [cite: 732]
         }
-        // ***** FIM DA ATUALIZAÇÃO *****
+        // ***** FIM DA ATUALIZAAAO *****
         
-        // Move a peça principal (rei, peão, etc.)
+        // Move a peAa principal (rei, peAo, etc.)
         board[to.row][to.col] = chosenMove.promotion ? chosenMove.promotion : piece;
         board[from.row][from.col] = undefined;
 
-        // ***** CORREÇÃO PRINCIPAL ADICIONADA AQUI *****
-        // Se a jogada foi um roque, precisamos mover a torre também.
+        // ***** CORREAAO PRINCIPAL ADICIONADA AQUI *****
+        // Se a jogada foi um roque, precisamos mover a torre tambAm.
         if (piece.toUpperCase() === 'K' && Math.abs(to.col - from.col) === 2) {
-            blackHasCastled = true; // A flag que já tínhamos
+            blackHasCastled = true; // A flag que jA tAnhamos
             
             // Verifica se foi roque curto (rei move para a direita, coluna 6)
             if (to.col === 6) { 
                 board[from.row][5] = board[from.row][7]; // Move a torre de h8 para f8
                 board[from.row][7] = undefined;
-            } else { // Senão, foi roque longo (rei move para a esquerda, coluna 2)
+            } else { // SenAo, foi roque longo (rei move para a esquerda, coluna 2)
                 board[from.row][3] = board[from.row][0]; // Move a torre de a8 para d8
                 board[from.row][0] = undefined;
             }
         }
-        // ***** FIM DA CORREÇÃO *****
+        // ***** FIM DA CORREAAO *****
 
         updateEnPassantTarget(piece, from.row, to.row, to.col);
         
@@ -523,12 +513,12 @@ function makeComputerMove() {
         }
         announceCheck(opponentColor);
     } else {
-        console.error("A IA não conseguiu escolher um movimento!");
+        console.error("A IA nAo conseguiu escolher um movimento!");
     }
 }
 
 
-// Em ia.js, substitua sua função evaluateBoard por esta
+// Em ia.js, substitua sua funAAo evaluateBoard por esta
 
 const pieceValues = {
     'p': 100, 'n': 320, 'b': 330, 'r': 500, 'q': 900, 'k': 20000,
@@ -540,10 +530,10 @@ const pieceValues = {
 // Em IA.js
 
 // ===================================================================
-// ==           BLOCO DE AVALIAÇÃO ESTRATÉGICA AVANÇADA             ==
+// ==           BLOCO DE AVALIAAAO ESTRATAGICA AVANAADA             ==
 // ===================================================================
 
-// Tabela de posição para o Rei no FINAL do jogo (Rei ativo)
+// Tabela de posiAAo para o Rei no FINAL do jogo (Rei ativo)
 const kingPSTEndgame = [
     [-50,-40,-30,-20,-20,-30,-40,-50], [-30,-20,-10,  0,  0,-10,-20,-30],
     [-30,-10, 20, 30, 30, 20,-10,-30], [-30,-10, 30, 40, 40, 30,-10,-30],
@@ -552,16 +542,15 @@ const kingPSTEndgame = [
 ];
 
 /**
- * FUNÇÃO AUXILIAR PRINCIPAL
+ * FUNAAO AUXILIAR PRINCIPAL
  * Gera um mapa de ataque para um jogador, mostrando todas as casas que ele ataca.
- * Retorna um Map onde a chave é "linha,coluna" e o valor é o número de atacantes.
+ * Retorna um Map onde a chave A "linha,coluna" e o valor A o nAmero de atacantes.
  */
-function generateAttackMap(board, color) {
+function generateAttackInfo(board, color) {
     const attackMap = new Map();
     const allMoves = generateAllLegalMoves(color, board);
 
     for (const move of allMoves) {
-        // Ignoramos movimentos de avanço de peão, pois eles não "atacam" a casa vazia.
         const pieceType = move.piece.toLowerCase();
         if (pieceType === 'p' && move.to.col === move.from.col) {
             continue;
@@ -570,23 +559,27 @@ function generateAttackMap(board, color) {
         const key = `${move.to.row},${move.to.col}`;
         attackMap.set(key, (attackMap.get(key) || 0) + 1);
     }
-    return attackMap;
+    return { map: attackMap, moves: allMoves.length };
 }
 
 
 /**
- * O CÉREBRO FINAL DA IA
- * Esta função avalia a posição com base em múltiplos fatores estratégicos.
+ * O CAREBRO FINAL DA IA
+ * Esta funAAo avalia a posiAAo com base em mAltiplos fatores estratAgicos.
  */
 function evaluateBoard(board) {
     let totalScore = 0;
     const gamePhase = getGamePhase(board);
 
-    // Gera os mapas de ataque uma única vez para serem usados por várias heurísticas
-    const whiteAttackMap = generateAttackMap(board, 'white');
-    const blackAttackMap = generateAttackMap(board, 'black');
+    // Gera os mapas de ataque uma Anica vez para serem usados por vArias heurAsticas
+    const whiteInfo = generateAttackInfo(board, 'white');
+    const blackInfo = generateAttackInfo(board, 'black');
+    const whiteAttackMap = whiteInfo.map;
+    const blackAttackMap = blackInfo.map;
+    const whiteMobility = whiteInfo.moves;
+    const blackMobility = blackInfo.moves;
 
-    // --- AVALIAÇÃO BASE (MATERIAL + POSIÇÃO ESTÁTICA) ---
+    // --- AVALIAAAO BASE (MATERIAL + POSIAAO ESTATICA) ---
     for (let row = 0; row < 8; row++) {
         for (let col = 0; col < 8; col++) {
             const piece = board[row][col];
@@ -616,53 +609,160 @@ function evaluateBoard(board) {
         }
     }
 
-    // --- HEURÍSTICAS DE ATAQUE E ESTRATÉGIA ---
+    // --- HEURASTICAS DE ATAQUE E ESTRATAGIA ---
     const whiteKingPos = findKing('white', board);
     const blackKingPos = findKing('black', board);
 
+    // Seguranca de pecas e equilibrio de trocas
+    for (let row = 0; row < 8; row++) {
+        for (let col = 0; col < 8; col++) {
+            const piece = board[row][col];
+            if (!piece) continue;
+            if (piece.toLowerCase() === 'k') continue;
+            const key = `${row},${col}`;
+            const baseValue = Math.abs(pieceValues[piece]);
+            if (piece === piece.toLowerCase()) {
+                const attackers = whiteAttackMap.get(key) || 0;
+                const defenders = blackAttackMap.get(key) || 0;
+                if (attackers > defenders) {
+                    totalScore -= Math.round(baseValue * 0.35) * (attackers - defenders);
+                } else if (attackers > 0 && defenders >= attackers) {
+                    totalScore += Math.round(baseValue * 0.15);
+                }
+            } else {
+                const attackers = blackAttackMap.get(key) || 0;
+                const defenders = whiteAttackMap.get(key) || 0;
+                if (attackers > defenders) {
+                    totalScore += Math.round(baseValue * 0.35) * (attackers - defenders);
+                } else if (attackers > 0 && defenders >= attackers) {
+                    totalScore -= Math.round(baseValue * 0.15);
+                }
+            }
+        }
+    }
+
+    // Coordenacao ofensiva perto do rei branco
     if (whiteKingPos) {
-        // 1. ATAQUE AO "ANEL DO REI" BRANCO (COORDENAÇÃO)
+        for (let row = 0; row < 8; row++) {
+            for (let col = 0; col < 8; col++) {
+                const piece = board[row][col];
+                if (!piece || piece !== piece.toLowerCase() || piece === 'k' || piece === 'p') continue;
+                const distance = Math.abs(whiteKingPos.row - row) + Math.abs(whiteKingPos.col - col);
+                if (distance <= 2) {
+                    const key = `${row},${col}`;
+                    const attackers = whiteAttackMap.get(key) || 0;
+                    const defenders = blackAttackMap.get(key) || 0;
+                    if (defenders >= attackers) {
+                        totalScore += 10 + (2 - distance) * 3;
+                    }
+                }
+            }
+        }
+    }
+
+    if (whiteKingPos) {
+        // 1. ATAQUE AO "ANEL DO REI" BRANCO (COORDENAAAO)
         // A IA (pretas) ganha pontos por atacar as casas ao redor do rei branco.
         const whiteKingRing = [[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]];
         for(const offset of whiteKingRing) {
             const key = `${whiteKingPos.row + offset[0]},${whiteKingPos.col + offset[1]}`;
             if (blackAttackMap.has(key)) {
-                // Bônus por cada peça atacando o anel. Bônus maior para 2+ peças (ataque coordenado).
-                totalScore -= blackAttackMap.get(key) * 15;
+                // BAnus por cada peAa atacando o anel. BAnus maior para 2+ peAas (ataque coordenado).
+                totalScore += blackAttackMap.get(key) * 18;
             }
         }
     }
     
     if (blackKingPos) {
-        // 2. SEGURANÇA DO PRÓPRIO REI (defesa)
-        // A IA (pretas) perde pontos se seu próprio rei estiver vulnerável.
+        // 2. SEGURANAA DO PRAPRIO REI (defesa)
+        // A IA (pretas) perde pontos se seu prAprio rei estiver vulnerAvel.
         const blackKingRing = [[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]];
         for(const offset of blackKingRing) {
             const key = `${blackKingPos.row + offset[0]},${blackKingPos.col + offset[1]}`;
             if (whiteAttackMap.has(key)) {
-                totalScore += whiteAttackMap.get(key) * 15;
+                totalScore -= whiteAttackMap.get(key) * 18;
             }
         }
     }
 
-    // 3. BÔNUS PARA PEÇAS MENORES ATIVAS (DESENVOLVIMENTO)
-    // Recompensa cavalos e bispos que controlam o centro ou estão em posições ativas.
-    // Esta é uma forma mais inteligente de incentivar o desenvolvimento.
+    // 3. BANUS PARA PEAAS MENORES ATIVAS (DESENVOLVIMENTO)
+    // Recompensa cavalos e bispos que controlam o centro ou estAo em posiAAes ativas.
+    // Esta A uma forma mais inteligente de incentivar o desenvolvimento.
     for(const [key, value] of blackAttackMap.entries()){
         const [row, col] = key.split(',').map(Number);
-        if(row >= 2 && row <= 5 && col >= 2 && col <= 5){ // Se a peça ataca o centro expandido
-            totalScore -= value * 5; // Bônus para a IA
+        if(row >= 2 && row <= 5 && col >= 2 && col <= 5){ // Se a peAa ataca o centro expandido
+            totalScore += value * 7; // Bonus para a IA atacar o centro
         }
     }
      for(const [key, value] of whiteAttackMap.entries()){
         const [row, col] = key.split(',').map(Number);
-        if(row >= 2 && row <= 5 && col >= 2 && col <= 5){ // Se a peça ataca o centro expandido
-            totalScore += value * 5; // Penalidade para a IA
+        if(row >= 2 && row <= 5 && col >= 2 && col <= 5){ // Se a peAa ataca o centro expandido
+            totalScore -= value * 7; // Penalidade para a IA quando o adversario controla o centro
         }
     }
     
-    // Bônus de roque continua importante
-    if (blackHasCastled) totalScore -= 50;
+    // Incentivar desenvolvimento agressivo das pecas menores pretas
+    for (let col = 0; col < 8; col++) {
+        const backPiece = board[0][col];
+        if (backPiece === 'n' || backPiece === 'b') totalScore -= 20;
+    }
+    for (let row = 2; row < 7; row++) {
+        for (let col = 0; col < 8; col++) {
+            const piece = board[row][col];
+            if (piece === 'n' || piece === 'b') totalScore += 6;
+            if (piece === 'N' || piece === 'B') totalScore -= 6;
+        }
+    }
+
+    // Empurrar peoes pretos para o campo adversario e punir peoes brancos avancados
+    for (let row = 0; row < 8; row++) {
+        for (let col = 0; col < 8; col++) {
+            const piece = board[row][col];
+            if (piece === 'p' && row >= 3) totalScore += (row - 2) * 5;
+            if (piece === 'P' && row <= 4) totalScore -= (5 - row) * 5;
+        }
+    }
+
+    // Recompensa torres e damas pretas em colunas abertas e penaliza o adversario
+    for (let col = 0; col < 8; col++) {
+        let blackPawnInFile = false;
+        let whitePawnInFile = false;
+        for (let row = 0; row < 8; row++) {
+            const piece = board[row][col];
+            if (piece === 'p') blackPawnInFile = true;
+            if (piece === 'P') whitePawnInFile = true;
+        }
+        if (!blackPawnInFile) {
+            for (let row = 0; row < 8; row++) {
+                const piece = board[row][col];
+                if (piece === 'r') totalScore += 12;
+                if (piece === 'q') totalScore += 6;
+            }
+        }
+        if (!whitePawnInFile) {
+            for (let row = 0; row < 8; row++) {
+                const piece = board[row][col];
+                if (piece === 'R') totalScore -= 12;
+                if (piece === 'Q') totalScore -= 6;
+            }
+        }
+    }
+
+    // Mobilidade relativa ajuda a coordenar ataques
+    totalScore += (blackMobility - whiteMobility) * 3;
+
+    if (whiteKingPos && isKingUnderAttack(whiteKingPos.row, whiteKingPos.col, board[whiteKingPos.row][whiteKingPos.col], board)) {
+        totalScore += 60;
+    }
+    if (blackKingPos && isKingUnderAttack(blackKingPos.row, blackKingPos.col, board[blackKingPos.row][blackKingPos.col], board)) {
+        totalScore -= 60;
+    }
+    if (blackKingPos && blackKingPos.row > 1 && !blackHasCastled) {
+        totalScore -= 25 * (blackKingPos.row - 1);
+    }
+
+    // BAnus de roque continua importante
+    if (blackHasCastled) totalScore += 50;
 
     return totalScore;
 }
@@ -676,18 +776,22 @@ function findBestMoveMinimax(board, depth) {
     let bestMoves = [];
     let allMoves = generateAllLegalMoves('black', board);
     allMoves = orderMoves(allMoves, board, depth);
+    if (depth >= 4 && allMoves.length > 28) {
+        allMoves = allMoves.slice(0, 28);
+    }
 
     const gamePhase = getGamePhase(board);
 
-    // --- CÉREBRO DE ABERTURA: LÓGICA DE OBJETIVOS PRIORITÁRIOS ---
+    // --- CAREBRO DE ABERTURA: LAGICA DE OBJETIVOS PRIORITARIOS ---
     if (gamePhase === 'opening') {
         const openingScores = new Map();
 
         for (const move of allMoves) {
+            if (timeExceeded()) break;
             let score = 0;
             const pieceType = move.piece.toLowerCase();
             
-            // PRIORIDADE MÁXIMA: ROQUE
+            // PRIORIDADE MAXIMA: ROQUE
             if (pieceType === 'k' && Math.abs(move.to.col - move.from.col) === 2) {
                 score += 200;
             }
@@ -695,7 +799,7 @@ function findBestMoveMinimax(board, depth) {
             else if (pieceType === 'n' && (move.from.row === 0) && (move.to.row === 2 && (move.to.col === 2 || move.to.col === 5))) {
                 score += 180;
             }
-            // PRIORIDADE 3: MOVER PEÕES CENTRAIS 'e' ou 'd'
+            // PRIORIDADE 3: MOVER PEAES CENTRAIS 'e' ou 'd'
             else if (pieceType === 'p' && (move.from.col === 4 || move.from.col === 3)) {
                 score += 150;
             }
@@ -708,7 +812,7 @@ function findBestMoveMinimax(board, depth) {
             if (pieceType === 'q' && ply < 16) score -= 150; // Mover rainha cedo
             if (pieceType === 'r' && !blackHasCastled) score -= 100; // Mover torre antes do roque
             
-            // Penalidade enorme por regredir uma peça desenvolvida
+            // Penalidade enorme por regredir uma peAa desenvolvida
             if ((pieceType === 'n' || pieceType === 'b') && move.to.row === 0) {
                 score -= 250;
             }
@@ -716,14 +820,15 @@ function findBestMoveMinimax(board, depth) {
             openingScores.set(move, score);
         }
 
-        // Agora, usamos o cálculo tático do minimax apenas como um DESEMPATE
+        // Agora, usamos o cAlculo tAtico do minimax apenas como um DESEMPATE
         for (const [move, openingScore] of openingScores.entries()) {
+            if (timeExceeded()) break;
             const tempBoard = deepCopyBoard(board);
-            tempBoard[move.to.row][move.to.col] = move.piece; // Promoção não acontece na abertura
+            tempBoard[move.to.row][move.to.col] = move.piece; // PromoAAo nAo acontece na abertura
             tempBoard[move.from.row][move.from.col] = undefined;
             
             const tacticalScore = minimax(tempBoard, depth - 1, -Infinity, Infinity, false, []);
-            const finalScore = openingScore + (tacticalScore / 10); // Reduzimos o peso da tática
+            const finalScore = openingScore + (tacticalScore / 10); // Reduzimos o peso da tAtica
 
             if (finalScore > bestScore) {
                 bestScore = finalScore;
@@ -733,8 +838,9 @@ function findBestMoveMinimax(board, depth) {
             }
         }
     } else {
-        // --- CÉREBRO DE MEIO-JOGO E FINAL (LÓGICA ANTERIOR) ---
+        // --- CAREBRO DE MEIO-JOGO E FINAL (LAGICA ANTERIOR) ---
         for (const move of allMoves) {
+            if (timeExceeded()) break;
             const tempBoard = deepCopyBoard(board);
             tempBoard[move.to.row][move.to.col] = move.promotion ? move.promotion : move.piece;
             tempBoard[move.from.row][move.from.col] = undefined;
@@ -749,7 +855,7 @@ function findBestMoveMinimax(board, depth) {
         }
     }
 
-    // Lógica final para escolher o movimento
+    // LAgica final para escolher o movimento
     if (bestMoves.length > 0) {
         return bestMoves[Math.floor(Math.random() * bestMoves.length)];
     }
@@ -759,12 +865,16 @@ function findBestMoveMinimax(board, depth) {
 
 
 function minimax(board, depth, alpha, beta, isMaximizingPlayer, hashLine = []) {
+    nodesVisited++;
+    if (timeExceeded()) {
+        return evaluateBoard(board);
+    }
     const hash = computeHash(board);
     const color = isMaximizingPlayer ? 'black' : 'white';
 
-    // VERIFICAÇÃO ANTI-REPETIÇÃO
+    // VERIFICAAAO ANTI-REPETIAAO
     const reps = countRepetitionsInLine(hash, hashLine);
-    if (reps >= 2) { // Se já vimos esta posição 2 vezes na simulação... [cite: 649]
+    if (reps >= 2) { // Se jA vimos esta posiAAo 2 vezes na simulaAAo... [cite: 649]
         return 0; // ...consideramos empate para evitar um terceiro movimento repetido. [cite: 650]
     }
 
@@ -781,10 +891,10 @@ function minimax(board, depth, alpha, beta, isMaximizingPlayer, hashLine = []) {
         return quiescence(board, alpha, beta, isMaximizingPlayer)
     }
 
-    // CONDIÇÃO DE PARADA CORRIGIDA
+    // CONDIAAO DE PARADA CORRIGIDA
     if (allMoves.length === 0) {
-        const kingPos = findKing(color, board); // Usa o 'board' da simulação
-        // A verificação de ataque também usa o 'board' da simulação
+        const kingPos = findKing(color, board); // Usa o 'board' da simulaAAo
+        // A verificaAAo de ataque tambAm usa o 'board' da simulaAAo
         if (kingPos && isKingUnderAttack(kingPos.row, kingPos.col, board[kingPos.row][kingPos.col], board)) {
             return isMaximizingPlayer ? -99999 : 99999;
         } else {
@@ -797,12 +907,12 @@ function minimax(board, depth, alpha, beta, isMaximizingPlayer, hashLine = []) {
         return quiescence(board, alpha, beta, isMaximizingPlayer)
     }
 
-    // ***** NOVO: EXTENSÃO EM XEQUE *****
+    // ***** NOVO: EXTENSAO EM XEQUE *****
     const kingPos = findKing(color, board);
     if (kingPos && isKingUnderAttack(kingPos.row, kingPos.col, board[kingPos.row][kingPos.col], board)) {
-        depth++; // Se estamos em xeque, pensamos um nível a mais de profundidade.
+        depth++; // Se estamos em xeque, pensamos um nAvel a mais de profundidade.
     }
-    // ***** FIM DA EXTENSÃO *****
+    // ***** FIM DA EXTENSAO *****
 
     if (depth === 0) {
         return quiescence(board, alpha, beta, isMaximizingPlayer);
@@ -811,15 +921,16 @@ function minimax(board, depth, alpha, beta, isMaximizingPlayer, hashLine = []) {
     if (isMaximizingPlayer) {
         let maxScore = -Infinity;
         for (const move of allMoves) {
+            if (timeExceeded()) break;
             const tempBoard = deepCopyBoard(board);
             tempBoard[move.to.row][move.to.col] = move.piece;
             tempBoard[move.from.row][move.from.col] = undefined;
-            const nextLine = [...hashLine, hash]; // Cria a nova linha de histórico
+            const nextLine = [...hashLine, hash]; // Cria a nova linha de histArico
             const score = minimax(tempBoard, depth - 1, alpha, beta, false, nextLine);
             maxScore = Math.max(maxScore, score);
             alpha = Math.max(alpha, score);
             if (beta <= alpha) {
-                // Se este lance causou uma poda e não é uma captura, é um "killer move"
+                // Se este lance causou uma poda e nAo A uma captura, A um "killer move"
                 if (!isCaptureMove(move, board)) {
                  // Salva o killer move
                     killerMoves[depth][1] = killerMoves[depth][0];
@@ -833,6 +944,7 @@ function minimax(board, depth, alpha, beta, isMaximizingPlayer, hashLine = []) {
     } else {
         let minScore = Infinity;
         for (const move of allMoves) {
+            if (timeExceeded()) break;
             const tempBoard = deepCopyBoard(board);
             tempBoard[move.to.row][move.to.col] = move.piece;
             tempBoard[move.from.row][move.from.col] = undefined;
@@ -841,7 +953,7 @@ function minimax(board, depth, alpha, beta, isMaximizingPlayer, hashLine = []) {
             minScore = Math.min(minScore, score);
             beta = Math.min(beta, score);
             if (beta <= alpha) {
-                // Se este lance causou uma poda e não é uma captura, é um "killer move"
+                // Se este lance causou uma poda e nAo A uma captura, A um "killer move"
                 if (!isCaptureMove(move, board)) {
                  // Salva o killer move
                     killerMoves[depth][1] = killerMoves[depth][0];
@@ -856,7 +968,7 @@ function minimax(board, depth, alpha, beta, isMaximizingPlayer, hashLine = []) {
 }
 
 
-// Variável para contar os lances (ply count)
+// VariAvel para contar os lances (ply count)
 let ply = 0;
 
 function getGamePhase(board) {
@@ -866,11 +978,11 @@ function getGamePhase(board) {
     if (ply < 20) {
         return 'opening';
     }
-    // Se muitas peças foram capturadas, estamos no final.
+    // Se muitas peAas foram capturadas, estamos no final.
     if (pieceCount < 12) {
         return 'endgame';
     }
-    // Caso contrário, é meio-jogo.
+    // Caso contrArio, A meio-jogo.
     return 'middlegame';
 }
 
@@ -884,7 +996,7 @@ function initZobrist() {
         }
     }
 }
-initZobrist(); // Inicializa as chaves aleatórias
+initZobrist(); // Inicializa as chaves aleatArias
 
 function computeHash(board) {
     let hash = 0;
@@ -896,7 +1008,7 @@ function computeHash(board) {
             }
         }
     }
-    // Inclui o turno no hash, pois a mesma posição pode ter pontuações diferentes dependendo de quem joga.
+    // Inclui o turno no hash, pois a mesma posiAAo pode ter pontuaAAes diferentes dependendo de quem joga.
     if (currentTurn === 'white') {
         hash ^= turnKey;
     }
@@ -910,7 +1022,11 @@ function isCaptureMove(move, board) {
 }
 
 function quiescence(board, alpha, beta, isMaximizingPlayer) {
-    let standPat = evaluateBoard(board); // Avaliação estática da posição atual [cite: 675]
+    nodesVisited++;
+    if (timeExceeded()) {
+        return evaluateBoard(board);
+    }
+    let standPat = evaluateBoard(board); // AvaliaAAo estAtica da posiAAo atual [cite: 675]
 
     if (isMaximizingPlayer) {
         if (standPat >= beta) return beta;
@@ -923,14 +1039,14 @@ function quiescence(board, alpha, beta, isMaximizingPlayer) {
     const color = isMaximizingPlayer ? 'black' : 'white';
     // Gera apenas os movimentos de captura para explorar
     let captureMoves = generateAllLegalMoves(color, board).filter(m => isCaptureMove(m, board));
-    captureMoves = orderMoves(captureMoves, board, 0); // Ordena as capturas para máxima eficiência
+    captureMoves = orderMoves(captureMoves, board, 0); // Ordena as capturas para mAxima eficiAncia
 
     for (const move of captureMoves) {
         const temp = deepCopyBoard(board);
         temp[move.to.row][move.to.col] = move.promotion ? move.promotion : move.piece;
         temp[move.from.row][move.from.col] = undefined;
 
-        // Chama a si mesma, não o minimax
+        // Chama a si mesma, nAo o minimax
         const score = quiescence(temp, alpha, beta, !isMaximizingPlayer);
 
         if (isMaximizingPlayer) {

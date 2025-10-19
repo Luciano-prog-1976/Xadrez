@@ -563,9 +563,16 @@ function isLegalMove(piece, fromRow, fromCol, toRow, toCol, boardState, move ={}
         case 'Q':
             basicMoveValid = isLegalQueenMove(piece,fromRow,fromCol,toRow,toCol, boardState);
             break;            
-        case 'K':
-            basicMoveValid = isLegalKingMove(piece,fromRow,fromCol,toRow,toCol, boardState);
-            break;
+        case 'K': {
+        // Roque = rei anda exatamente 2 colunas na mesma linha
+        if (fromRow === toRow && Math.abs(toCol - fromCol) === 2) {
+            basicMoveValid = isLegalCastleMove(piece, fromRow, fromCol, toRow, toCol, boardState);
+        } else {
+            basicMoveValid = isLegalKingMove(piece, fromRow, fromCol, toRow, toCol, boardState);
+        }
+        break;
+        }
+
         default:
             basicMoveValid = false;  
     }
