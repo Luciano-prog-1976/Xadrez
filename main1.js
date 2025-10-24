@@ -19,6 +19,9 @@ let enPassantTarget = null;
 
 // dificuldade da IA
 let aiDifficulty = 1; // NAvel padrAo A 1
+if (typeof window !== 'undefined') {
+    window.aiDifficulty = aiDifficulty;
+}
 
 // variAveis de roque
 let whiteHasCastled = false;
@@ -30,6 +33,9 @@ document.addEventListener('DOMContentLoaded', () => {
     difficultyRadios.forEach(radio => {
         radio.addEventListener('change', (event) => {
             aiDifficulty = parseInt(event.target.value);
+            if (typeof window !== 'undefined') {
+                window.aiDifficulty = aiDifficulty;
+            }
             console.log("NAvel da IA alterado para:", aiDifficulty);
         });
     });
@@ -225,16 +231,36 @@ let gameOver = false;
 // moveHistory armazena as jogadas executadas e ply conta meio-lances.
 // Ao definir como 'let' no escopo global, essas variAveis ficam
 // disponAveis para o restante do projeto, incluindo a IA.
-//let moveHistory = [];
-//let ply = 0;
+let moveHistory = Array.isArray(typeof window !== 'undefined' ? window.moveHistory : undefined)
+  ? window.moveHistory
+  : [];
+if (typeof window !== 'undefined') {
+    window.moveHistory = moveHistory;
+}
 // ---------------------------------------------------------------
+let ply = typeof window !== 'undefined' && typeof window.ply === 'number' ? window.ply : 0;
+if (typeof window !== 'undefined') {
+    window.ply = ply;
+}
 
 // FunAAo para fazer um movimento
 
 function makeMove(row, col) {
+    if (typeof window !== 'undefined') {
+        if (typeof window.currentTurn === 'string') {
+            currentTurn = window.currentTurn;
+        }
+        if (Array.isArray(window.moveHistory) && window.moveHistory !== moveHistory) {
+            moveHistory = window.moveHistory;
+        }
+    }
+
     if (gameOver || promotionPending) return; // nenhum movimento A permitido
      
     ply++; // variAvel ply (meio lance) implementada para contagem de lances
+    if (typeof window !== 'undefined') {
+        window.ply = ply;
+    }
 
     // Se jA tem uma peAa selecionada
     if (selectedPiece !== null) {
@@ -339,6 +365,11 @@ function makeMove(row, col) {
 
             const moveString = `${String.fromCharCode(97 + fromCol)}${8 - fromRow}${String.fromCharCode(97 + col)}${8 - row}`;
             moveHistory.push(moveString);
+            if (typeof window !== 'undefined') {
+                window.moveHistory = moveHistory;
+            }
+            console.log(`Brancas jogaram: ${moveString}`);
+            console.log(`Historico completo: ${moveHistory.join(', ')}`);
            
 
             // Remove a seleAAo da peAa
@@ -412,7 +443,7 @@ function findKing(color, boardState) { // Adiciona boardState
 function isKingInCheck(color, boardState) {
     const kingPos = findKing(color, boardState);
     if (!kingPos) return false;
-    return isKingUnderAttack(kingPos.row, kingPos.col, board[kingPos.row][kingPos.col], boardState);
+    return isKingUnderAttack(kingPos.row, kingPos.col, boardState[kingPos.row][kingPos.col], boardState);
 }
 // FunAAo para atualizar mensagens do jogo
 function updateGameMessage(message, type = '') {
