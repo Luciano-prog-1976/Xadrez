@@ -17,6 +17,9 @@ let promotionSquare = null; // {row: nAmero, col: nAmero} ou null
 // VariAvel para captura en passant
 let enPassantTarget = null;
 
+let aiMoveTimeout = null;
+let hintHighlights = [];
+
 // dificuldade da IA
 let aiDifficulty = 1; // NAvel padrAo A 1
 if (typeof window !== 'undefined') {
@@ -26,6 +29,18 @@ if (typeof window !== 'undefined') {
 // variAveis de roque
 let whiteHasCastled = false;
 let blackHasCastled = false;
+
+function scheduleAIMove() {
+    if (aiMoveTimeout) {
+        clearTimeout(aiMoveTimeout);
+    }
+    aiMoveTimeout = setTimeout(() => {
+        aiMoveTimeout = null;
+        if (typeof makeComputerMove === 'function') {
+            makeComputerMove();
+        }
+    }, 500);
+}
 
 // Adicione este listener para atualizar a dificuldade
 document.addEventListener('DOMContentLoaded', () => {
@@ -39,16 +54,15 @@ document.addEventListener('DOMContentLoaded', () => {
             console.log("NAvel da IA alterado para:", aiDifficulty);
         });
     });
-});
 
-// Para cancelar a jogada
-document.getElementById('cancelButton').addEventListener('click', deselectPiece);
+    const undoButton = document.getElementById('undoButton');
+    if (undoButton) {
+        undoButton.addEventListener('click', undoMove);
+    }
 
-// Garantir que o botAo sA A adicionado apAs o DOM estar carregado
-document.addEventListener('DOMContentLoaded', function() {
-    const cancelButton = document.getElementById('cancelButton');
-    if (cancelButton) {
-        cancelButton.addEventListener('click', deselectPiece);
+    const hintButton = document.getElementById('hintButton');
+    if (hintButton) {
+        hintButton.addEventListener('click', showHints);
     }
 });
 
@@ -109,7 +123,7 @@ function completeMoveAfterPromotion() {
     }
 
     // 4. Chama a IA para fazer sua jogada
-    setTimeout(makeComputerMove, 500);
+    scheduleAIMove();
 }
 
 
@@ -124,13 +138,17 @@ function switchTurn() {
         window.currentBoard = board;
         updateGameMessage("IA (Pretas) estA pensando...");
         // Chama a IA apAs atualizaAAo dos estados globais
-        setTimeout(makeComputerMove, 500);
+        scheduleAIMove();
     } else {
         currentTurn = 'white';
         // Atualize as variAveis globais usadas pela IA
         window.currentTurn = currentTurn;
         window.currentBoard = board;
         updateGameMessage("Sua vez (Brancas)");
+        if (aiMoveTimeout) {
+            clearTimeout(aiMoveTimeout);
+            aiMoveTimeout = null;
+        }
     }
 }
 
@@ -183,6 +201,7 @@ function renderBoard() {
         table.appendChild(row);
     }
     
+    applyHintHighlights();
 }
 
 // FunAAo para cancelar a seleAAo de uma peAa
@@ -224,6 +243,178 @@ let blackRookMovedLeft = false;
 let blackRookMovedRight = false;
 
 let gameOver = false;
+
+function applyHintHighlights() {
+    if (!Array.isArray(hintHighlights) || hintHighlights.length === 0) return;
+    const table = document.querySelector('.chessboard');
+    if (!table) return;
+    const rows = table.querySelectorAll('tr');
+    hintHighlights.forEach(move => {
+        const sourceRow = rows[move.from.row];
+        const targetRow = rows[move.to.row];
+        if (sourceRow) {
+            const sourceCell = sourceRow.children[move.from.col];
+            if (sourceCell) sourceCell.classList.add('hint-source');
+        }
+        if (targetRow) {
+            const targetCell = targetRow.children[move.to.col];
+            if (targetCell) targetCell.classList.add('hint-target');
+        }
+    });
+}
+
+function resetHintHighlights() {
+    const table = document.querySelector('.chessboard');
+    if (table) {
+        table.querySelectorAll('.hint-source').forEach(cell => cell.classList.remove('hint-source'));
+        table.querySelectorAll('.hint-target').forEach(cell => cell.classList.remove('hint-target'));
+    }
+    hintHighlights = [];
+}
+
+function collectLegalMoves(color, boardState) {
+    const moves = [];
+    for (let row = 0; row < 8; row++) {
+        for (let col = 0; col < 8; col++) {
+            const piece = boardState[row][col];
+            if (!piece) continue;
+            const isWhitePiece = piece === piece.toUpperCase();
+            if ((color === 'white' && !isWhitePiece) || (color === 'black' && isWhitePiece)) {
+                continue;
+            }
+            for (let targetRow = 0; targetRow < 8; targetRow++) {
+                for (let targetCol = 0; targetCol < 8; targetCol++) {
+                    if (row === targetRow && col === targetCol) continue;
+                    if (isLegalMove(piece, row, col, targetRow, targetCol, boardState)) {
+                        moves.push({
+                            from: { row, col },
+                            to: { row: targetRow, col: targetCol },
+                            piece
+                        });
+                    }
+                }
+            }
+        }
+    }
+    return moves;
+}
+
+function shuffleArray(arr) {
+    for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr;
+}
+
+function showHints() {
+    if (gameOver || promotionPending) return;
+    resetHintHighlights();
+
+    let suggestions = [];
+    const ai = (typeof window !== 'undefined') ? window.SimpleChessAI : null;
+    if (ai && typeof ai.suggestMoves === 'function') {
+        try {
+            suggestions = ai.suggestMoves(currentTurn, { count: 3, board });
+        } catch (err) {
+            console.error('Falha ao gerar dicas com a IA:', err);
+            suggestions = [];
+        }
+    }
+
+    if (!suggestions || !suggestions.length) {
+        const moves = collectLegalMoves(currentTurn, board);
+        if (!moves.length) {
+            updateGameMessage('Nenhuma dica disponível no momento.');
+            return;
+        }
+        suggestions = shuffleArray(moves).slice(0, Math.min(3, moves.length));
+    }
+
+    hintHighlights = suggestions.map(move => ({
+        from: { row: move.from.row, col: move.from.col },
+        to: { row: move.to.row, col: move.to.col }
+    }));
+    renderBoard();
+    updateGameMessage('Dicas exibidas: casas em verde claro indicam destinos sugeridos.');
+}
+
+function undoMove() {
+    if (!Array.isArray(window.__undoStack) || window.__undoStack.length === 0) {
+        updateGameMessage('Nenhum lance para voltar.');
+        return;
+    }
+
+    resetHintHighlights();
+    if (aiMoveTimeout) {
+        clearTimeout(aiMoveTimeout);
+        aiMoveTimeout = null;
+    }
+
+    let snapshot = window.__undoStack.pop();
+    while (snapshot && snapshot.currentTurn === 'black' && window.__undoStack.length > 0) {
+        snapshot = window.__undoStack.pop();
+    }
+
+    if (!snapshot || !Array.isArray(snapshot.board)) {
+        updateGameMessage('Não foi possível voltar o lance.');
+        return;
+    }
+
+    restoreSnapshotState(snapshot);
+}
+
+function restoreSnapshotState(previous) {
+    board = previous.board.map(row => Array.isArray(row) ? row.slice() : new Array(8));
+    window.board = board;
+    window.currentBoard = board;
+
+    currentTurn = previous.currentTurn || 'white';
+    window.currentTurn = currentTurn;
+
+    enPassantTarget = previous.enPassantTarget || null;
+    window.enPassantTarget = enPassantTarget;
+
+    promotionPending = !!previous.promotionPending;
+    window.promotionPending = promotionPending;
+    promotionSquare = previous.promotionSquare ? { ...previous.promotionSquare } : null;
+    window.promotionSquare = promotionSquare;
+
+    whiteKingMoved = !!previous.whiteKingMoved;
+    blackKingMoved = !!previous.blackKingMoved;
+    whiteRookMovedLeft = !!previous.whiteRookMovedLeft;
+    whiteRookMovedRight = !!previous.whiteRookMovedRight;
+    blackRookMovedLeft = !!previous.blackRookMovedLeft;
+    blackRookMovedRight = !!previous.blackRookMovedRight;
+    whiteHasCastled = !!previous.whiteHasCastled;
+    blackHasCastled = !!previous.blackHasCastled;
+    window.whiteKingMoved = whiteKingMoved;
+    window.blackKingMoved = blackKingMoved;
+    window.whiteRookMovedLeft = whiteRookMovedLeft;
+    window.whiteRookMovedRight = whiteRookMovedRight;
+    window.blackRookMovedLeft = blackRookMovedLeft;
+    window.blackRookMovedRight = blackRookMovedRight;
+    window.whiteHasCastled = whiteHasCastled;
+    window.blackHasCastled = blackHasCastled;
+
+    moveHistory = Array.isArray(previous.moveHistory) ? previous.moveHistory.slice() : [];
+    window.moveHistory = moveHistory;
+
+    ply = typeof previous.ply === 'number' ? previous.ply : 0;
+    window.ply = ply;
+
+    gameOver = !!previous.gameOver;
+    window.gameOver = gameOver;
+
+    selectedPiece = null;
+
+    renderBoard();
+    const modal = document.getElementById('promotion-modal');
+    if (modal && !promotionPending) {
+        modal.style.display = 'none';
+    }
+    announceCheck(currentTurn === 'white' ? 'black' : 'white');
+}
 
 // ---------------------------------------------------------------
 // VariAveis globais de suporte ao histArico de jogo e contagem

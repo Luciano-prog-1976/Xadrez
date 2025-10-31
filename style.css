@@ -34,22 +34,36 @@
     align-items: center;
 }
 
-#cancelButton {
+.board-actions {
     margin-top: 20px;
-    padding: 10px 20px;
-    font-size: 16px;
-    background-color: #4a6fa5;
-    color: white;
-    border: none;
-    border-radius: 5px;
-    cursor: pointer;
-    transition: background-color 0.3s;
-    cursor: pointer;
-    transition: background-color 0.3s;
+    display: flex;
+    gap: 12px;
 }
 
-#cancelButton:hover {
+.board-actions button {
+    padding: 10px 22px;
+    font-size: 16px;
+    color: white;
+    border: none;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: background-color 0.3s ease;
+}
+
+#undoButton {
+    background-color: #4a6fa5;
+}
+
+#undoButton:hover {
     background-color: #3a5a80;
+}
+
+#hintButton {
+    background-color: #449d60;
+}
+
+#hintButton:hover {
+    background-color: #37834f;
 }
 
 /* Ajustes responsivos*/
@@ -75,6 +89,16 @@
     background-color: #aec6cf !important;
     box-shadow: inset 0 0 10px #1a73e8;
     position: relative;
+}
+
+.hint-source {
+    box-shadow: inset 0 0 10px rgba(30, 144, 255, 0.8);
+    outline: 3px solid rgba(30, 144, 255, 0.6);
+}
+
+.hint-target {
+    background-color: #c9f7c0 !important;
+    box-shadow: inset 0 0 0 3px rgba(76, 175, 80, 0.6);
 }
 
 .game-container {

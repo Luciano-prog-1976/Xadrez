@@ -975,6 +975,39 @@
         }
     }
 
+    function suggestMovesForColor(color, options = {}) {
+        const normalizedColor = color === 'white' ? 'white' : 'black';
+        const limit = Math.max(1, Math.min(8, options.count || 3));
+        const boardOverride = Array.isArray(options.board) ? options.board : undefined;
+        const state = buildState(normalizedColor, boardOverride);
+        const moves = generateMoves(state, normalizedColor);
+        if (!moves.length) return [];
+
+        const scored = [];
+        for (const move of moves) {
+            const child = applyMove(state, move);
+            const evalScore = evaluate(child);
+            const normalizedScore = normalizedColor === 'white' ? -evalScore : evalScore;
+            scored.push({
+                move,
+                score: normalizedScore,
+                evalScore,
+                uci: moveToUci(move)
+            });
+        }
+
+        scored.sort((a, b) => b.score - a.score);
+        return scored.slice(0, limit).map(entry => ({
+            piece: entry.move.piece,
+            from: { row: entry.move.from.row, col: entry.move.from.col },
+            to: { row: entry.move.to.row, col: entry.move.to.col },
+            promotion: entry.move.promotion || null,
+            score: entry.score,
+            rawScore: entry.evalScore,
+            uci: entry.uci
+        }));
+    }
+
     if (typeof root.generateAllLegalMoves === 'undefined') {
         root.generateAllLegalMoves = function(color, boardState) {
             const state = buildState(color, boardState || root.board);
@@ -995,7 +1028,8 @@
     root.makeComputerMove = makeComputerMove;
     root.SimpleChessAI = {
         evaluate: evaluate,
-        generateMoves: state => generateMoves(state, state.sideToMove)
+        generateMoves: state => generateMoves(state, state.sideToMove),
+        suggestMoves: suggestMovesForColor
     };
 
 })(typeof window !== 'undefined' ? window : globalThis);

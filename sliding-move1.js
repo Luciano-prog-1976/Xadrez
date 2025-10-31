@@ -55,6 +55,51 @@
     window.promotionSquare = value;
   }
 
+  function cloneBoardState(boardState) {
+    if (!Array.isArray(boardState)) return [];
+    return boardState.map(row => Array.isArray(row) ? row.slice() : new Array(8));
+  }
+
+  function getUndoStack() {
+    if (!Array.isArray(window.__undoStack)) {
+      window.__undoStack = [];
+    }
+    return window.__undoStack;
+  }
+
+  function snapshotState() {
+    const ep = readEP();
+    const promoSq = readPromoSquare();
+    return {
+      board: cloneBoardState(window.board),
+      currentTurn: (typeof currentTurn !== 'undefined') ? currentTurn : window.currentTurn,
+      enPassantTarget: ep ? { ...ep } : null,
+      promotionPending: readPromoPending(),
+      promotionSquare: promoSq ? { ...promoSq } : null,
+      moveHistory: Array.isArray(window.moveHistory) ? window.moveHistory.slice() : [],
+      whiteKingMoved: !!window.whiteKingMoved,
+      blackKingMoved: !!window.blackKingMoved,
+      whiteRookMovedLeft: !!window.whiteRookMovedLeft,
+      whiteRookMovedRight: !!window.whiteRookMovedRight,
+      blackRookMovedLeft: !!window.blackRookMovedLeft,
+      blackRookMovedRight: !!window.blackRookMovedRight,
+      whiteHasCastled: !!window.whiteHasCastled,
+      blackHasCastled: !!window.blackHasCastled,
+      ply: typeof window.ply === 'number' ? window.ply : (typeof ply !== 'undefined' ? ply : 0),
+      gameOver: typeof window.gameOver === 'boolean' ? window.gameOver : (typeof gameOver !== 'undefined' ? gameOver : false)
+    };
+  }
+
+  function pushUndoSnapshot() {
+    try {
+      if (!Array.isArray(window.board)) return;
+      const stack = getUndoStack();
+      stack.push(snapshotState());
+    } catch (err) {
+      console.error('Falha ao armazenar estado para undo:', err);
+    }
+  }
+
   // --- DOM helpers ---
   function getCell(row, col) {
     const table = document.querySelector('.chessboard');
@@ -213,6 +258,8 @@
       : null;
     if (typeof piece === 'undefined') return;
     const sameSquare = (fromRow === toRow && fromCol === toCol);
+
+    if (!sameSquare) pushUndoSnapshot();
 
     let cleanup = () => {};
     if (!skip && !sameSquare) {
@@ -488,6 +535,9 @@
               { from: { row: fromRow, col: fromCol }, to: { row, col }, piece },
               { duration: 260, easing: 'ease-in-out' }
             );
+            if (typeof window.resetHintHighlights === 'function') {
+              try { window.resetHintHighlights(); } catch (_) {}
+            }
             try {
               if (typeof window.moveHistory === 'undefined') window.moveHistory = [];
               if (typeof moveHistory !== 'undefined' && moveHistory !== window.moveHistory) {
