@@ -128,6 +128,8 @@
     'k': 'bk', 'q': 'bq', 'r': 'br', 'b': 'bb', 'n': 'bn', 'p': 'bp'
   };
 
+  const PROMOTION_MAP = { q: 'Q', r: 'R', b: 'B', n: 'N' };
+
   function installSpriteRenderer() {
     if (typeof window.renderBoard !== 'function') return;
     if (window.renderBoard && window.renderBoard.__spriteWrapped) return;
@@ -194,6 +196,7 @@
    */
   async function animateAndApplyMove(move, opts) {
     opts = opts || {};
+    const actor = (opts && typeof opts.actor === 'string') ? opts.actor : 'human';
     const duration = Number.isFinite(opts.duration) ? opts.duration : 220;
     const easing = opts.easing || 'ease-out';
     const skip = !!opts.skipAnimation;
@@ -205,6 +208,9 @@
     const toRow = move.to.row;
     const toCol = move.to.col;
     const piece = (typeof move.piece === 'string') ? move.piece : window.board?.[fromRow]?.[fromCol];
+    const promotion = (move && typeof move.promotion !== 'undefined' && move.promotion !== null)
+      ? String(move.promotion)
+      : null;
     if (typeof piece === 'undefined') return;
     const sameSquare = (fromRow === toRow && fromCol === toCol);
 
@@ -346,10 +352,12 @@
 
     if (!sameSquare) {
       try {
-        const moveString = String.fromCharCode(97 + fromCol) + (8 - fromRow) +
-          String.fromCharCode(97 + toCol) + (8 - toRow);
+        const suffix = promotion ? promotion.toLowerCase() : '';
+        const historyEntry =
+          String.fromCharCode(97 + fromCol) + (8 - fromRow) +
+          String.fromCharCode(97 + toCol) + (8 - toRow) + suffix;
         if (!Array.isArray(window.moveHistory)) window.moveHistory = [];
-        window.moveHistory.push(moveString);
+        window.moveHistory.push(historyEntry);
         try {
           if (typeof moveHistory !== 'undefined' && moveHistory !== window.moveHistory) {
             moveHistory = window.moveHistory;
@@ -360,7 +368,35 @@
 
     if (typeof window.renderBoard === 'function') window.renderBoard();
 
-    if ((piece === 'P' && toRow === 0) || (piece === 'p' && toRow === 7)) {
+    const isPromotion =
+      (piece === 'P' && toRow === 0) ||
+      (piece === 'p' && toRow === 7);
+
+    if (isPromotion) {
+      const desired = promotion ? promotion.toLowerCase() : null;
+      const mapKey = desired && PROMOTION_MAP[desired] ? desired : 'q';
+      const promotedPiece = (piece === 'P')
+        ? PROMOTION_MAP[mapKey]
+        : PROMOTION_MAP[mapKey].toLowerCase();
+
+      if (actor === 'ai') {
+        window.board[toRow][toCol] = promotedPiece;
+        writePromoPending(false);
+        writePromoSquare(null);
+        cleanup();
+        if (typeof window.renderBoard === 'function') window.renderBoard();
+        return;
+      }
+
+      if (promotion && PROMOTION_MAP[mapKey]) {
+        window.board[toRow][toCol] = promotedPiece;
+        writePromoPending(false);
+        writePromoSquare(null);
+        cleanup();
+        if (typeof window.renderBoard === 'function') window.renderBoard();
+        return;
+      }
+
       writePromoPending(true);
       writePromoSquare({ row: toRow, col: toCol });
       if (typeof window.showPromotionModal === 'function') {

@@ -793,7 +793,7 @@
         return best;
     }
 
-    function makeComputerMove() {
+    async function makeComputerMove() {
         if (!root.board || root.currentTurn !== 'black' || root.gameOver) {
             return;
         }
@@ -839,15 +839,62 @@
             chosenMove = legalMovesNow[Math.floor(Math.random() * legalMovesNow.length)];
         }
 
-        commitMove(chosenMove);
+        await commitMove(chosenMove);
     }
 
-    function commitMove(move) {
+    async function commitMove(move) {
         const board = root.board;
         const from = move.from;
         const to = move.to;
         const movingPiece = board[from.row][from.col];
         const isPromotion = !!move.promotion;
+
+        const applyFn = typeof root.applyMove === 'function'
+            ? root.applyMove
+            : (typeof root.animateAndApplyMove === 'function' ? root.animateAndApplyMove : null);
+        let usedAnimation = false;
+
+        if (applyFn && typeof movingPiece !== 'undefined') {
+            const moveObj = {
+                from: { row: from.row, col: from.col },
+                to: { row: to.row, col: to.col },
+                piece: movingPiece
+            };
+            if (isPromotion && move.promotion) {
+                moveObj.promotion = move.promotion;
+            }
+            try {
+                await applyFn(moveObj, { actor: 'ai', duration: 260, easing: 'ease-in-out' });
+                usedAnimation = true;
+            } catch (err) {
+                console.error('applyMove falhou; usando commit manual.', err);
+            }
+        }
+
+        if (usedAnimation) {
+            const moveString =
+                String.fromCharCode(97 + from.col) + (8 - from.row) +
+                String.fromCharCode(97 + to.col) + (8 - to.row) +
+                (isPromotion && move.promotion ? String(move.promotion).toLowerCase() : '');
+            const historyRef = Array.isArray(root.window && root.window.moveHistory)
+                ? root.window.moveHistory
+                : root.moveHistory;
+            if (Array.isArray(historyRef)) {
+                console.log(`Pretas jogaram: ${moveString}`);
+                console.log(`Historico completo: ${historyRef.join(', ')}`);
+                root.moveHistory = historyRef;
+            }
+            if (typeof root.window !== 'undefined') {
+                root.currentTurn = root.window.currentTurn;
+                root.currentBoard = root.window.board;
+                root.board = root.window.board;
+                if (typeof root.window.gameOver === 'boolean') {
+                    root.gameOver = root.window.gameOver;
+                }
+            }
+            return;
+        }
+
         const placedPiece = isPromotion ? move.promotion : movingPiece;
 
         board[from.row][from.col] = undefined;
