@@ -19,6 +19,8 @@ let enPassantTarget = null;
 
 let aiMoveTimeout = null;
 let hintHighlights = [];
+let undoInProgress = false;
+let redoInProgress = false;
 
 // dificuldade da IA
 let aiDifficulty = 1; // NAvel padrAo A 1
@@ -58,6 +60,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const undoButton = document.getElementById('undoButton');
     if (undoButton) {
         undoButton.addEventListener('click', undoMove);
+    }
+
+    const nextButton = document.getElementById('nextButton');
+    if (nextButton) {
+        nextButton.addEventListener('click', redoMove);
     }
 
     const hintButton = document.getElementById('hintButton');
@@ -271,6 +278,9 @@ function resetHintHighlights() {
     }
     hintHighlights = [];
 }
+if (typeof window !== 'undefined') {
+    window.resetHintHighlights = resetHintHighlights;
+}
 
 function collectLegalMoves(color, boardState) {
     const moves = [];
@@ -339,29 +349,87 @@ function showHints() {
     updateGameMessage('Dicas exibidas: casas em verde claro indicam destinos sugeridos.');
 }
 
-function undoMove() {
+async function undoMove() {
+    if (undoInProgress) return;
     if (!Array.isArray(window.__undoStack) || window.__undoStack.length === 0) {
         updateGameMessage('Nenhum lance para voltar.');
         return;
     }
 
-    resetHintHighlights();
-    if (aiMoveTimeout) {
-        clearTimeout(aiMoveTimeout);
-        aiMoveTimeout = null;
-    }
+    undoInProgress = true;
+    try {
+        resetHintHighlights();
+        if (aiMoveTimeout) {
+            clearTimeout(aiMoveTimeout);
+            aiMoveTimeout = null;
+        }
 
-    let snapshot = window.__undoStack.pop();
-    while (snapshot && snapshot.currentTurn === 'black' && window.__undoStack.length > 0) {
-        snapshot = window.__undoStack.pop();
-    }
+        let snapshot = window.__undoStack.pop();
+        if (!snapshot || !Array.isArray(snapshot.board)) {
+            updateGameMessage('Não foi possível voltar o lance.');
+            return;
+        }
 
-    if (!snapshot || !Array.isArray(snapshot.board)) {
-        updateGameMessage('Não foi possível voltar o lance.');
+        const redoStack = Array.isArray(window.__redoStack) ? window.__redoStack : (window.__redoStack = []);
+
+        if (typeof window.animateUndoSnapshot === 'function') {
+            try {
+                await window.animateUndoSnapshot(snapshot, { duration: 260, easing: 'ease-in-out' });
+            } catch (err) {
+                console.error('Falha ao animar volta do lance:', err);
+            }
+        }
+        restoreSnapshotState(snapshot);
+        if (snapshot.performedMove) {
+            redoStack.push(snapshot);
+        }
+    } finally {
+        undoInProgress = false;
+    }
+}
+
+async function redoMove() {
+    if (undoInProgress || redoInProgress) return;
+    const redoStack = Array.isArray(window.__redoStack) ? window.__redoStack : (window.__redoStack = []);
+    if (!redoStack.length) {
+        updateGameMessage('Nenhum movimento para avançar.');
         return;
     }
 
-    restoreSnapshotState(snapshot);
+    let snapshot = null;
+    redoInProgress = true;
+    try {
+        resetHintHighlights();
+        snapshot = redoStack.pop();
+        if (!snapshot || !snapshot.performedMove) {
+            updateGameMessage('Nenhum movimento registrado para reproduzir.');
+            if (snapshot) redoStack.push(snapshot);
+            return;
+        }
+        const move = snapshot.performedMove;
+        if (typeof window.animateAndApplyMove !== 'function') {
+            updateGameMessage('Animação indisponível para reproduzir o lance.');
+            redoStack.push(snapshot);
+            return;
+        }
+        window.__redoPlaying = true;
+        try {
+            await window.animateAndApplyMove({
+                from: { row: move.from.row, col: move.from.col },
+                to: { row: move.to.row, col: move.to.col },
+                piece: move.piece,
+                promotion: move.promotion || null
+            }, { actor: move.actor || 'human', duration: 260, easing: 'ease-in-out' });
+        } finally {
+            window.__redoPlaying = false;
+        }
+    } catch (err) {
+        console.error('Falha ao reproduzir o lance:', err);
+        if (snapshot) redoStack.push(snapshot);
+        updateGameMessage('Erro ao reproduzir a jogada.');
+    } finally {
+        redoInProgress = false;
+    }
 }
 
 function restoreSnapshotState(previous) {

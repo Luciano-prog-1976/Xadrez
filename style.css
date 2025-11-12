@@ -58,6 +58,14 @@
     background-color: #3a5a80;
 }
 
+#nextButton {
+    background-color: #f0a500;
+}
+
+#nextButton:hover {
+    background-color: #d18d00;
+}
+
 #hintButton {
     background-color: #449d60;
 }

@@ -67,7 +67,14 @@
     return window.__undoStack;
   }
 
-  function snapshotState() {
+  function getRedoStack() {
+    if (!Array.isArray(window.__redoStack)) {
+      window.__redoStack = [];
+    }
+    return window.__redoStack;
+  }
+
+  function snapshotState(moveMeta) {
     const ep = readEP();
     const promoSq = readPromoSquare();
     return {
@@ -86,15 +93,28 @@
       whiteHasCastled: !!window.whiteHasCastled,
       blackHasCastled: !!window.blackHasCastled,
       ply: typeof window.ply === 'number' ? window.ply : (typeof ply !== 'undefined' ? ply : 0),
-      gameOver: typeof window.gameOver === 'boolean' ? window.gameOver : (typeof gameOver !== 'undefined' ? gameOver : false)
+      gameOver: typeof window.gameOver === 'boolean' ? window.gameOver : (typeof gameOver !== 'undefined' ? gameOver : false),
+      performedMove: moveMeta ? {
+        from: { row: moveMeta.from.row, col: moveMeta.from.col },
+        to: { row: moveMeta.to.row, col: moveMeta.to.col },
+        piece: moveMeta.piece,
+        promotion: moveMeta.promotion || null,
+        captured: moveMeta.captured !== undefined ? moveMeta.captured : null,
+        actor: moveMeta.actor || 'human'
+      } : null
     };
   }
 
-  function pushUndoSnapshot() {
+  function pushUndoSnapshot(moveMeta) {
     try {
       if (!Array.isArray(window.board)) return;
-      const stack = getUndoStack();
-      stack.push(snapshotState());
+      const snapshot = snapshotState(moveMeta);
+      const undoStack = getUndoStack();
+      undoStack.push(snapshot);
+      const redoStack = getRedoStack();
+      if (!window.__redoPlaying) {
+        redoStack.length = 0;
+      }
     } catch (err) {
       console.error('Falha ao armazenar estado para undo:', err);
     }
@@ -259,7 +279,17 @@
     if (typeof piece === 'undefined') return;
     const sameSquare = (fromRow === toRow && fromCol === toCol);
 
-    if (!sameSquare) pushUndoSnapshot();
+    if (!sameSquare) {
+      const metaMove = {
+        from: { row: fromRow, col: fromCol },
+        to: { row: toRow, col: toCol },
+        piece,
+        promotion,
+        captured: window.board?.[toRow]?.[toCol],
+        actor
+      };
+      pushUndoSnapshot(metaMove);
+    }
 
     let cleanup = () => {};
     if (!skip && !sameSquare) {
@@ -426,31 +456,23 @@
         ? PROMOTION_MAP[mapKey]
         : PROMOTION_MAP[mapKey].toLowerCase();
 
-      if (actor === 'ai') {
+      if (actor === 'ai' || (promotion && PROMOTION_MAP[mapKey])) {
         window.board[toRow][toCol] = promotedPiece;
         writePromoPending(false);
         writePromoSquare(null);
-        cleanup();
+        const done = cleanup;
+        cleanup = () => {};
+        done();
         if (typeof window.renderBoard === 'function') window.renderBoard();
+      } else {
+        writePromoPending(true);
+        writePromoSquare({ row: toRow, col: toCol });
+        if (typeof window.showPromotionModal === 'function') {
+          window.showPromotionModal(piece === 'P' ? 'white' : 'black');
+        }
+        cleanup();
         return;
       }
-
-      if (promotion && PROMOTION_MAP[mapKey]) {
-        window.board[toRow][toCol] = promotedPiece;
-        writePromoPending(false);
-        writePromoSquare(null);
-        cleanup();
-        if (typeof window.renderBoard === 'function') window.renderBoard();
-        return;
-      }
-
-      writePromoPending(true);
-      writePromoSquare({ row: toRow, col: toCol });
-      if (typeof window.showPromotionModal === 'function') {
-        window.showPromotionModal(piece === 'P' ? 'white' : 'black');
-      }
-      cleanup();
-      return;
     }
 
     const opponentColor = (window.currentTurn === 'white') ? 'black' : 'white';
@@ -465,6 +487,67 @@
   }
 
   const animationState = { running: false };
+
+  async function animateUndoSnapshot(snapshot, opts) {
+    if (!snapshot || !snapshot.performedMove) return false;
+    const move = snapshot.performedMove;
+    if (!move || !move.from || !move.to) return false;
+
+    const toRow = move.to.row;
+    const toCol = move.to.col;
+    const fromRow = move.from.row;
+    const fromCol = move.from.col;
+
+    const pieceAtDestination = window.board?.[toRow]?.[toCol];
+    if (typeof pieceAtDestination === 'undefined') return false;
+
+    const startRect = rectOfCell(toRow, toCol);
+    const endRect = rectOfCell(fromRow, fromCol);
+    if (!startRect || !endRect) return false;
+
+    const float = createFloatFromCell(toRow, toCol);
+    if (!float) return false;
+
+    const duration = Number.isFinite(opts && opts.duration) ? opts.duration : 220;
+    const easing = opts && opts.easing ? opts.easing : 'ease-out';
+    const skip = !!(opts && opts.skipAnimation);
+
+    const previousRunning = animationState.running;
+    animationState.running = true;
+
+    try {
+      document.body.appendChild(float);
+      hideCellContent(toRow, toCol);
+      hideCellContent(fromRow, fromCol);
+
+      if (!skip) {
+        const dx = endRect.x - startRect.x;
+        const dy = endRect.y - startRect.y;
+
+        if (hasWAAPI && typeof float.animate === 'function') {
+          await float.animate(
+            [{ transform: 'translate(0,0)' }, { transform: `translate(${dx}px, ${dy}px)` }],
+            { duration, easing, fill: 'forwards' }
+          ).finished;
+        } else {
+          float.style.transition = `transform ${duration}ms ${easing}`;
+          await new Promise(resolve => {
+            requestAnimationFrame(() => {
+              float.style.transform = `translate(${dx}px, ${dy}px)`;
+              setTimeout(resolve, duration + 16);
+            });
+          });
+        }
+      }
+    } finally {
+      showCellContent(toRow, toCol);
+      showCellContent(fromRow, fromCol);
+      try { float.remove(); } catch (_) {}
+      animationState.running = previousRunning;
+    }
+
+    return true;
+  }
 
   function patchMakeMove() {
     if (typeof window.makeMove !== 'function') return;
@@ -597,4 +680,6 @@
   } else {
     installSpriteRenderer();
   }
+
+  window.animateUndoSnapshot = animateUndoSnapshot;
 })();
