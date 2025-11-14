@@ -17,6 +17,11 @@ let promotionSquare = null; // {row: número, col: número} ou null
 // Variável para captura en passant
 let enPassantTarget = null;
 
+let aiMoveTimeout = null;
+let hintHighlights = [];
+let undoInProgress = false;
+let redoInProgress = false;
+
 // Rating da IA (define aproximadamente o nível de força)
 // O valor inicial corresponde ao rating 1000.  Este valor será
 // atualizado quando o usuário escolher outro rating via o seletor de
@@ -36,6 +41,18 @@ let blackHasCastled = false;
 
 let __animando = false; // bloqueia clique duplo enquanto anima
 
+function scheduleAIMove() {
+    if (aiMoveTimeout) {
+        clearTimeout(aiMoveTimeout);
+    }
+    aiMoveTimeout = setTimeout(() => {
+        aiMoveTimeout = null;
+        if (typeof makeComputerMove === 'function' && !gameOver) {
+            makeComputerMove();
+        }
+    }, 500);
+}
+
 // Adicione este listener para atualizar o rating da IA a partir do
 // seletor de dificuldade.  Cada opção do seletor agora representa um
 // rating (1000, 1200, etc.).  Quando o usuário escolhe uma
@@ -53,21 +70,19 @@ document.addEventListener('DOMContentLoaded', () => {
             console.log("Rating da IA alterado para:", aiRating);
         });
     });
-    // Também adiciona o manipulador para o botão de dica
+    const undoButton = document.getElementById('undoButton');
+    if (undoButton) {
+        undoButton.addEventListener('click', () => undoMove());
+    }
+
+    const nextButton = document.getElementById('nextButton');
+    if (nextButton) {
+        nextButton.addEventListener('click', () => redoMove());
+    }
+
     const hintButton = document.getElementById('hintButton');
     if (hintButton) {
-        hintButton.addEventListener('click', showHint);
-    }
-});
-
-// Para cancelar a jogada
-document.getElementById('cancelButton').addEventListener('click', deselectPiece);
-
-// Garantir que o botão só é adicionado após o DOM estar carregado
-document.addEventListener('DOMContentLoaded', function() {
-    const cancelButton = document.getElementById('cancelButton');
-    if (cancelButton) {
-        cancelButton.addEventListener('click', deselectPiece);
+        hintButton.addEventListener('click', showHints);
     }
 });
 
@@ -167,7 +182,7 @@ function completeMoveAfterPromotion() {
     }
 
     // 4. Chama a IA para fazer sua jogada
-    setTimeout(makeComputerMove, 500);
+    scheduleAIMove();
 }
 
 
@@ -182,13 +197,17 @@ function switchTurn() {
         window.currentBoard = board;
         updateGameMessage("IA (Pretas) está pensando...");
         // Chama a IA após atualização dos estados globais
-        setTimeout(makeComputerMove, 500);
+        scheduleAIMove();
     } else {
         currentTurn = 'white';
         // Atualize as variáveis globais usadas pela IA
         window.currentTurn = currentTurn;
         window.currentBoard = board;
         updateGameMessage("Sua vez (Brancas)");
+        if (aiMoveTimeout) {
+            clearTimeout(aiMoveTimeout);
+            aiMoveTimeout = null;
+        }
     }
 }
 
@@ -248,6 +267,7 @@ function renderBoard() {
         table.appendChild(row);
     }
     
+    applyHintHighlights();
 }
 
 // Função para cancelar a seleção de uma peça
@@ -289,6 +309,58 @@ let blackRookMovedLeft = false;
 let blackRookMovedRight = false;
 
 let gameOver = false;
+
+function applyHintHighlights() {
+    if (!Array.isArray(hintHighlights) || hintHighlights.length === 0) return;
+    const table = document.querySelector('.chessboard');
+    if (!table) return;
+    const rows = table.querySelectorAll('tr');
+    hintHighlights.forEach(move => {
+        const sourceRow = rows[move.from.row];
+        const targetRow = rows[move.to.row];
+        if (sourceRow) {
+            const sourceCell = sourceRow.children[move.from.col];
+            if (sourceCell) sourceCell.classList.add('hint-source');
+        }
+        if (targetRow) {
+            const targetCell = targetRow.children[move.to.col];
+            if (targetCell) targetCell.classList.add('hint-target');
+        }
+    });
+}
+
+function resetHintHighlights() {
+    const table = document.querySelector('.chessboard');
+    if (table) {
+        table.querySelectorAll('.hint-source').forEach(cell => cell.classList.remove('hint-source'));
+        table.querySelectorAll('.hint-target').forEach(cell => cell.classList.remove('hint-target'));
+    }
+    hintHighlights = [];
+}
+if (typeof window !== 'undefined') {
+    window.resetHintHighlights = resetHintHighlights;
+}
+
+function parseUciMove(uci) {
+    if (!uci || uci.length < 4) return null;
+    const fromCol = uci.charCodeAt(0) - 97;
+    const fromRow = 8 - parseInt(uci[1], 10);
+    const toCol = uci.charCodeAt(2) - 97;
+    const toRow = 8 - parseInt(uci[3], 10);
+    if ([fromCol, fromRow, toCol, toRow].some(v => Number.isNaN(v) || v < 0 || v > 7)) return null;
+    return {
+        from: { row: fromRow, col: fromCol },
+        to: { row: toRow, col: toCol }
+    };
+}
+
+function shuffleArray(arr) {
+    for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr;
+}
 
 // ---------------------------------------------------------------
 // Variáveis globais de suporte ao histórico de jogo e contagem
@@ -368,6 +440,7 @@ function setCastleFlagsOnMove(piece, fromRow, fromCol, toRow, toCol, capturedPie
 // --- sua função makeMove com as flags atualizadas
 async function makeMove(row, col) {
   if (gameOver || promotionPending || window.__animando) return;
+  resetHintHighlights();
 
   if (selectedPiece !== null) {
     const { row: fromRow, col: fromCol } = selectedPiece;
@@ -508,47 +581,188 @@ function announceCheck(color) {
     return false;
 }
 
-/**
- * Mostra dicas de jogadas ao usuário utilizando o motor Stockfish.  
- * Esta função solicita ao motor uma lista dos melhores lances (top 3, por padrão)
- * sem executá-los no tabuleiro.  As dicas são exibidas no elemento
- * #hints no painel de informações.  A função pode ser chamada via o
- * botão "Mostrar dica".
- */
-async function showHint() {
-    // Garante que a IA esteja inicializada no nível actual
-    if (typeof window.getHintMovesFromStockfish !== 'function') {
-        console.warn('Função getHintMovesFromStockfish não está disponível.');
+async function showHints() {
+    if (gameOver || promotionPending || __animando || undoInProgress || redoInProgress) return;
+    resetHintHighlights();
+
+    let suggestions = [];
+    if (typeof window.getHintMovesFromStockfish === 'function') {
+        try {
+            const uciMoves = await window.getHintMovesFromStockfish(3);
+            if (Array.isArray(uciMoves)) {
+                uciMoves.forEach(move => {
+                    const parsed = parseUciMove(move);
+                    if (parsed) suggestions.push(parsed);
+                });
+            }
+        } catch (err) {
+            console.error('Erro ao obter dicas do Stockfish:', err);
+        }
+    }
+
+    if (!suggestions.length && typeof window.generateAllLegalMoves === 'function') {
+        try {
+            const fallback = window.generateAllLegalMoves(currentTurn, board) || [];
+            const shuffled = shuffleArray(fallback.slice());
+            suggestions = shuffled.slice(0, 3).map(move => ({
+                from: { row: move.from.row, col: move.from.col },
+                to: { row: move.to.row, col: move.to.col }
+            }));
+        } catch (err) {
+            console.error('Erro ao gerar dicas alternativas:', err);
+        }
+    }
+
+    suggestions = suggestions.filter(Boolean).slice(0, 3);
+    if (!suggestions.length) {
+        updateGameMessage('Nenhuma dica disponível no momento.');
         return;
     }
-    // Número de dicas a solicitar; podemos ajustar conforme desejado
-    const numHints = 3;
-    // Exibir mensagem temporária enquanto calcula
-    const hintDiv = document.getElementById('hints');
-    if (hintDiv) {
-        hintDiv.textContent = 'Calculando dicas...';
+
+    hintHighlights = suggestions;
+    renderBoard();
+    updateGameMessage('Dicas exibidas: casas em verde claro indicam destinos sugeridos.');
+}
+
+async function undoMove() {
+    if (undoInProgress) return;
+    if (!Array.isArray(window.__undoStack) || window.__undoStack.length === 0) {
+        updateGameMessage('Nenhum lance para voltar.');
+        return;
     }
+
+    undoInProgress = true;
     try {
-        const moves = await window.getHintMovesFromStockfish(numHints);
-        if (Array.isArray(moves) && moves.length > 0) {
-            // Converte as strings UCI (e2e4) para formato amigável (e2-e4)
-            const formatted = moves.map(m => m.slice(0, 2) + '-' + m.slice(2)).join(', ');
-            if (hintDiv) {
-                hintDiv.textContent = formatted;
-            }
-        } else {
-            if (hintDiv) {
-                hintDiv.textContent = 'Nenhuma dica disponível.';
+        resetHintHighlights();
+        if (aiMoveTimeout) {
+            clearTimeout(aiMoveTimeout);
+            aiMoveTimeout = null;
+        }
+
+        const snapshot = window.__undoStack.pop();
+        if (!snapshot || !Array.isArray(snapshot.board)) {
+            updateGameMessage('Não foi possível voltar o lance.');
+            return;
+        }
+
+        const redoStack = Array.isArray(window.__redoStack) ? window.__redoStack : (window.__redoStack = []);
+
+        if (typeof window.animateUndoSnapshot === 'function') {
+            try {
+                await window.animateUndoSnapshot(snapshot, { duration: 260, easing: 'ease-in-out' });
+            } catch (err) {
+                console.error('Falha ao animar volta do lance:', err);
             }
         }
-    } catch (e) {
-        console.error('Erro ao obter dicas:', e);
-        if (hintDiv) {
-            hintDiv.textContent = 'Erro ao calcular dicas';
+
+        restoreSnapshotState(snapshot);
+        if (snapshot.performedMove) {
+            redoStack.push(snapshot);
         }
+    } finally {
+        undoInProgress = false;
     }
 }
 
+async function redoMove() {
+    if (undoInProgress || redoInProgress) return;
+    const redoStack = Array.isArray(window.__redoStack) ? window.__redoStack : (window.__redoStack = []);
+    if (!redoStack.length) {
+        updateGameMessage('Nenhum movimento para avançar.');
+        return;
+    }
+
+    let snapshot = null;
+    redoInProgress = true;
+    try {
+        resetHintHighlights();
+        if (aiMoveTimeout) {
+            clearTimeout(aiMoveTimeout);
+            aiMoveTimeout = null;
+        }
+        snapshot = redoStack.pop();
+        if (!snapshot || !snapshot.performedMove) {
+            updateGameMessage('Nenhum movimento registrado para reproduzir.');
+            if (snapshot) redoStack.push(snapshot);
+            return;
+        }
+        const move = snapshot.performedMove;
+        if (typeof window.animateAndApplyMove !== 'function') {
+            updateGameMessage('Animação indisponível para reproduzir o lance.');
+            redoStack.push(snapshot);
+            return;
+        }
+        window.__redoPlaying = true;
+        try {
+            await window.animateAndApplyMove({
+                from: { row: move.from.row, col: move.from.col },
+                to: { row: move.to.row, col: move.to.col },
+                piece: move.piece,
+                promotion: move.promotion || null
+            }, { actor: move.actor || 'human', duration: 260, easing: 'ease-in-out' });
+        } finally {
+            window.__redoPlaying = false;
+        }
+    } catch (err) {
+        console.error('Falha ao reproduzir o lance:', err);
+        if (snapshot) redoStack.push(snapshot);
+        updateGameMessage('Erro ao reproduzir a jogada.');
+    } finally {
+        redoInProgress = false;
+    }
+}
+
+function restoreSnapshotState(previous) {
+    board = previous.board.map(row => Array.isArray(row) ? row.slice() : new Array(8));
+    window.board = board;
+    window.currentBoard = board;
+
+    currentTurn = previous.currentTurn || 'white';
+    window.currentTurn = currentTurn;
+
+    enPassantTarget = previous.enPassantTarget || null;
+    window.enPassantTarget = enPassantTarget;
+
+    promotionPending = !!previous.promotionPending;
+    window.promotionPending = promotionPending;
+    promotionSquare = previous.promotionSquare ? { ...previous.promotionSquare } : null;
+    window.promotionSquare = promotionSquare;
+
+    whiteKingMoved = !!previous.whiteKingMoved;
+    blackKingMoved = !!previous.blackKingMoved;
+    whiteRookMovedLeft = !!previous.whiteRookMovedLeft;
+    whiteRookMovedRight = !!previous.whiteRookMovedRight;
+    blackRookMovedLeft = !!previous.blackRookMovedLeft;
+    blackRookMovedRight = !!previous.blackRookMovedRight;
+    whiteHasCastled = !!previous.whiteHasCastled;
+    blackHasCastled = !!previous.blackHasCastled;
+    window.whiteKingMoved = whiteKingMoved;
+    window.blackKingMoved = blackKingMoved;
+    window.whiteRookMovedLeft = whiteRookMovedLeft;
+    window.whiteRookMovedRight = whiteRookMovedRight;
+    window.blackRookMovedLeft = blackRookMovedLeft;
+    window.blackRookMovedRight = blackRookMovedRight;
+    window.whiteHasCastled = whiteHasCastled;
+    window.blackHasCastled = blackHasCastled;
+
+    moveHistory = Array.isArray(previous.moveHistory) ? previous.moveHistory.slice() : [];
+    window.moveHistory = moveHistory;
+
+    ply = typeof previous.ply === 'number' ? previous.ply : 0;
+    window.ply = ply;
+
+    gameOver = !!previous.gameOver;
+    window.gameOver = gameOver;
+
+    selectedPiece = null;
+
+    renderBoard();
+    const modal = document.getElementById('promotion-modal');
+    if (modal && !promotionPending) {
+        modal.style.display = 'none';
+    }
+    announceCheck(currentTurn === 'white' ? 'black' : 'white');
+}
 
 //Função para verificar se peça é adversária
 

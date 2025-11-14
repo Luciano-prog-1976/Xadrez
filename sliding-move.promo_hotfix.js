@@ -44,6 +44,67 @@ function writePromoSquare(v) {
   window.promotionSquare = v;
 }
 
+function cloneBoardState(boardState) {
+  if (!Array.isArray(boardState)) return [];
+  return boardState.map(row => Array.isArray(row) ? row.slice() : new Array(8));
+}
+
+function getUndoStack() {
+  if (!Array.isArray(window.__undoStack)) window.__undoStack = [];
+  return window.__undoStack;
+}
+
+function getRedoStack() {
+  if (!Array.isArray(window.__redoStack)) window.__redoStack = [];
+  return window.__redoStack;
+}
+
+function snapshotState(moveMeta) {
+  const ep = readEP();
+  const promoSq = readPromoSquare();
+  return {
+    board: cloneBoardState(window.board),
+    currentTurn: (typeof currentTurn !== 'undefined') ? currentTurn : window.currentTurn,
+    enPassantTarget: ep ? { ...ep } : null,
+    promotionPending: readPromoPending(),
+    promotionSquare: promoSq ? { ...promoSq } : null,
+    moveHistory: Array.isArray(window.moveHistory) ? window.moveHistory.slice() : [],
+    whiteKingMoved: !!window.whiteKingMoved,
+    blackKingMoved: !!window.blackKingMoved,
+    whiteRookMovedLeft: !!window.whiteRookMovedLeft,
+    whiteRookMovedRight: !!window.whiteRookMovedRight,
+    blackRookMovedLeft: !!window.blackRookMovedLeft,
+    blackRookMovedRight: !!window.blackRookMovedRight,
+    whiteHasCastled: !!window.whiteHasCastled,
+    blackHasCastled: !!window.blackHasCastled,
+    ply: typeof window.ply === 'number' ? window.ply : (typeof ply !== 'undefined' ? ply : 0),
+    gameOver: typeof window.gameOver === 'boolean' ? window.gameOver : (typeof gameOver !== 'undefined' ? gameOver : false),
+    performedMove: moveMeta ? {
+      from: { row: moveMeta.from.row, col: moveMeta.from.col },
+      to: { row: moveMeta.to.row, col: moveMeta.to.col },
+      piece: moveMeta.piece,
+      promotion: moveMeta.promotion || null,
+      captured: moveMeta.captured !== undefined ? moveMeta.captured : null,
+      actor: moveMeta.actor || 'human'
+    } : null
+  };
+}
+
+function pushUndoSnapshot(moveMeta) {
+  try {
+    if (!Array.isArray(window.board)) return;
+    const snapshot = snapshotState(moveMeta);
+    const undoStack = getUndoStack();
+    undoStack.push(snapshot);
+    const redoStack = getRedoStack();
+    if (!window.__redoPlaying) {
+      redoStack.length = 0;
+    }
+  } catch (err) {
+    console.error('Falha ao armazenar estado para undo:', err);
+  }
+}
+
 // Init seguro das flags (caso não existam)
 ['whiteKingMoved','blackKingMoved',
  'whiteRookMovedLeft','whiteRookMovedRight',
@@ -230,6 +291,7 @@ function markCastleFlags(piece, fromRow, fromCol, toRow, toCol, capturedPiece) {
    */
   async function animateAndApplyMove(move, opts) {
   opts = opts || {};
+  const actor = (opts && typeof opts.actor === 'string') ? opts.actor : 'human';
   const duration = Number.isFinite(opts.duration) ? opts.duration : 220;
   const easing = opts.easing || "ease-out";
   const skip = !!opts.skipAnimation;
@@ -239,6 +301,18 @@ function markCastleFlags(piece, fromRow, fromCol, toRow, toCol, capturedPiece) {
   const toRow   = move.to.row,   toCol   = move.to.col;
   const piece   = move.piece ?? window.board?.[fromRow]?.[fromCol];
   const sameSquare = (fromRow === toRow && fromCol === toCol);
+
+  if (!sameSquare) {
+    const metaMove = {
+      from: { row: fromRow, col: fromCol },
+      to: { row: toRow, col: toCol },
+      piece,
+      promotion: move.promotion || null,
+      captured: window.board?.[toRow]?.[toCol],
+      actor
+    };
+    pushUndoSnapshot(metaMove);
+  }
 
   // ---- animação (opcional) ----
   let cleanup = () => {};
@@ -365,7 +439,6 @@ const isPromotion =
   (piece === 'p' && toRow === 7);
 
 if (isPromotion) {
-  const actor = (opts && opts.actor) || 'human'; // 'human' | 'ai'
   const promoLetter = move && move.promotion ? String(move.promotion).toLowerCase() : null;
   const map = { q:'Q', r:'R', b:'B', n:'N' };
 
@@ -400,6 +473,10 @@ if (isPromotion) {
   }
 }
 
+  if (typeof window.resetHintHighlights === 'function') {
+    try { window.resetHintHighlights(); } catch (_) {}
+  }
+
 // Xeque/xeque-mate + troca de turno
   const opponentColor = (window.currentTurn === 'white') ? 'black' : 'white';
   if (typeof window.isCheckmate === "function" && window.isCheckmate(opponentColor, window.board)) {
@@ -413,12 +490,76 @@ if (isPromotion) {
 }
 
 
+  const animationState = { running: false };
+
+  async function animateUndoSnapshot(snapshot, opts) {
+    if (!snapshot || !snapshot.performedMove) return false;
+    const move = snapshot.performedMove;
+    if (!move || !move.from || !move.to) return false;
+
+    const toRow = move.to.row;
+    const toCol = move.to.col;
+    const fromRow = move.from.row;
+    const fromCol = move.from.col;
+
+    const pieceAtDestination = window.board?.[toRow]?.[toCol];
+    if (typeof pieceAtDestination === 'undefined') return false;
+
+    const startRect = rectOfCell(toRow, toCol);
+    const endRect = rectOfCell(fromRow, fromCol);
+    if (!startRect || !endRect) return false;
+
+    const float = createFloatFromCell(toRow, toCol);
+    if (!float) return false;
+
+    const duration = Number.isFinite(opts && opts.duration) ? opts.duration : 220;
+    const easing = opts && opts.easing ? opts.easing : 'ease-out';
+    const skip = !!(opts && opts.skipAnimation);
+
+    const previousRunning = animationState.running;
+    animationState.running = true;
+
+    try {
+      document.body.appendChild(float);
+      hideCellContent(toRow, toCol);
+      hideCellContent(fromRow, fromCol);
+
+      if (!skip) {
+        const dx = endRect.x - startRect.x;
+        const dy = endRect.y - startRect.y;
+
+        if (hasWAAPI && typeof float.animate === 'function') {
+          await float.animate(
+            [{ transform: "translate(0,0)" }, { transform: `translate(${dx}px, ${dy}px)` }],
+            { duration, easing, fill: "forwards" }
+          ).finished;
+        } else {
+          float.style.transition = `transform ${duration}ms ${easing}`;
+          await new Promise(res => {
+            requestAnimationFrame(() => {
+              float.style.transform = `translate(${dx}px, ${dy}px)`;
+              setTimeout(res, duration + 16);
+            });
+          });
+        }
+      }
+    } finally {
+      showCellContent(toRow, toCol);
+      showCellContent(fromRow, fromCol);
+      try { float.remove(); } catch (_) {}
+      animationState.running = previousRunning;
+    }
+
+    return true;
+  }
+
   // Exponha a função para uso no humano e pela IA
   window.animateAndApplyMove = animateAndApplyMove;
   window.applyMove = function(move, opts) {
     // Permite que a IA chame applyMove e ganhe a animação gratuitamente
     return animateAndApplyMove(move, opts);
   };
+  window.animateUndoSnapshot = animateUndoSnapshot;
 
   // Instala renderização com sprites (o usuário pode comentar se não quiser)
   document.addEventListener("DOMContentLoaded", installSpriteRenderer);

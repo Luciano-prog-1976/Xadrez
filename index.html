@@ -25,7 +25,11 @@
              </tr>
              <!-- Mais linhas aqui -->
             </table>
-            <button id="cancelButton">Cancelar Movimento</button>
+            <div class="board-actions">
+                <button id="undoButton">Voltar</button>
+                <button id="nextButton">Próximo</button>
+                <button id="hintButton">Dica</button>
+            </div>
         </div>
 
         <div class = "info-panel"><div id="message-board">
@@ -33,47 +37,23 @@
             <div id="game-messages">Jogo Iniciado. Brancas começam</div>
         </div>
         <div id="difficulty-selector">
-            <h3>Nível da IA (Rating)</h3>
-            <!-- Cada opção representa um rating aproximado para o motor.  
-                 Selecionar um rating ajusta a profundidade de busca. -->
+            <h3>Nível da IA</h3>
             <div class="difficulty-option">
-                <input type="radio" id="rating1000" name="difficulty" value="1000" checked>
-                <label for="rating1000">1000</label>
+                <input type="radio" id="levelBeginner" name="difficulty" value="1000" checked>
+                <label for="levelBeginner">Iniciante</label>
             </div>
             <div class="difficulty-option">
-                <input type="radio" id="rating1200" name="difficulty" value="1200">
-                <label for="rating1200">1200</label>
+                <input type="radio" id="levelIntermediate" name="difficulty" value="1600">
+                <label for="levelIntermediate">Intermediário</label>
             </div>
             <div class="difficulty-option">
-                <input type="radio" id="rating1400" name="difficulty" value="1400">
-                <label for="rating1400">1400</label>
+                <input type="radio" id="levelAdvanced" name="difficulty" value="2000">
+                <label for="levelAdvanced">Avançado</label>
             </div>
             <div class="difficulty-option">
-                <input type="radio" id="rating1600" name="difficulty" value="1600">
-                <label for="rating1600">1600</label>
+                <input type="radio" id="levelStockfish" name="difficulty" value="2600">
+                <label for="levelStockfish">Stockfish (Máximo)</label>
             </div>
-            <div class="difficulty-option">
-                <input type="radio" id="rating1800" name="difficulty" value="1800">
-                <label for="rating1800">1800</label>
-            </div>
-            <div class="difficulty-option">
-                <input type="radio" id="rating2000" name="difficulty" value="2000">
-                <label for="rating2000">2000</label>
-            </div>
-            <div class="difficulty-option">
-                <input type="radio" id="rating2200" name="difficulty" value="2200">
-                <label for="rating2200">2200</label>
-            </div>
-            <div class="difficulty-option">
-                <input type="radio" id="rating2400" name="difficulty" value="2400">
-                <label for="rating2400">2400</label>
-            </div>
-        </div>
-        <!-- Container para dicas de jogadas -->
-        <div id="hint-container">
-            <h3>Dica(s)</h3>
-            <div id="hints">Nenhuma dica disponível.</div>
-            <button id="hintButton">Mostrar dica</button>
         </div>
         </div>
     </div>    

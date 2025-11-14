@@ -86,14 +86,10 @@
      * @returns {number} profundidade de busca
      */
     function getSearchDepthFromRating(rating) {
-        if (rating <= 1000) return 2;
-        if (rating <= 1200) return 3;
-        if (rating <= 1400) return 4;
-        if (rating <= 1600) return 5;
-        if (rating <= 1800) return 6;
-        if (rating <= 2000) return 7;
-        if (rating <= 2200) return 8;
-        return 9; // 2400 ou superior
+        if (rating <= 1000) return 3;  // iniciante
+        if (rating <= 1600) return 6;  // intermediário
+        if (rating <= 2000) return 8;  // avançado
+        return 12; // Stockfish (máximo)
     }
 
     /**
@@ -332,9 +328,9 @@
         }
         // Número de melhores lances a considerar para randomização de erro menor
         let numChoices;
-        if (rating <= 1400) {
+        if (rating <= 1000) {
             numChoices = 3;
-        } else if (rating <= 1800) {
+        } else if (rating <= 1600) {
             numChoices = 2;
         } else {
             numChoices = 1;
