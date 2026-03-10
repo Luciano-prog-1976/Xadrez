@@ -21,6 +21,32 @@ let aiMoveTimeout = null;
 let hintHighlights = [];
 let undoInProgress = false;
 let redoInProgress = false;
+let reviewSnapshots = [];
+let reviewIndex = 0;
+let reviewActive = false;
+let reviewBaseline = null;
+let reviewToggleBlocked = false;
+let reviewShowing = false;
+let reviewInitial = null;
+let reviewMoves = [];
+let reviewRetryMode = false;
+let reviewLineMoves = [];
+let reviewLineIndex = 0;
+let reviewShowBaseline = null;
+let reviewActionsEnabled = false;
+let reviewShowDefaultLabel = true;
+let reviewAvailable = false;
+let bestPreviewActive = false;
+let reviewTimeline = [];
+let reviewAnalysisCache = null;
+let bestBaseline = null;
+let reviewBestMoveCache = new Map();
+let reviewLineExpanded = false;
+let reviewRetryBaseline = null;
+let reviewRetryAnchorIndex = 0;
+
+// Duração da animação na linha "Melhor" (ms) — mais calma para navegação
+const BEST_LINE_ANIMATION_DURATION = 420;
 
 // Rating da IA (define aproximadamente o nível de força)
 // O valor inicial corresponde ao rating 1000.  Este valor será
@@ -33,6 +59,13 @@ let aiRating = 1000;
 // acessá-la e determinar a profundidade de busca.
 if (typeof window !== 'undefined') {
     window.aiRating = aiRating;
+}
+
+let humanColor = 'white';
+let aiColor = 'black';
+if (typeof window !== 'undefined') {
+    window.humanColor = humanColor;
+    window.aiColor = aiColor;
 }
 
 // variáveis de roque
@@ -51,6 +84,137 @@ function scheduleAIMove() {
             makeComputerMove();
         }
     }, 500);
+}
+
+function updatePlayerColors(newHumanColor) {
+    humanColor = newHumanColor === 'black' ? 'black' : 'white';
+    aiColor = humanColor === 'white' ? 'black' : 'white';
+    if (typeof window !== 'undefined') {
+        window.humanColor = humanColor;
+        window.aiColor = aiColor;
+    }
+}
+
+function resetStacks() {
+    if (Array.isArray(window.__undoStack)) {
+        window.__undoStack.length = 0;
+    } else {
+        window.__undoStack = [];
+    }
+    if (Array.isArray(window.__redoStack)) {
+        window.__redoStack.length = 0;
+    } else {
+        window.__redoStack = [];
+    }
+    window.__redoPlaying = false;
+}
+
+function startNewGame(selectedColor = 'white') {
+    if (aiMoveTimeout) {
+        clearTimeout(aiMoveTimeout);
+        aiMoveTimeout = null;
+    }
+    hideReviewPrompt();
+    reviewActive = false;
+    reviewShowing = false;
+    reviewMoves = [];
+    reviewRetryMode = false;
+    reviewAvailable = false;
+    bestPreviewActive = false;
+    bestBaseline = null;
+    reviewTimeline = [];
+    reviewAnalysisCache = null;
+    reviewBestMoveCache = new Map();
+    reviewLineExpanded = false;
+    reviewRetryBaseline = null;
+    reviewRetryAnchorIndex = 0;
+    updatePlayerColors(selectedColor);
+
+    board = [];
+    selectedPiece = null;
+    currentTurn = 'white';
+    promotionPending = false;
+    promotionSquare = null;
+    enPassantTarget = null;
+    whiteHasCastled = false;
+    blackHasCastled = false;
+    whiteKingMoved = false;
+    blackKingMoved = false;
+    whiteRookMovedLeft = false;
+    whiteRookMovedRight = false;
+    blackRookMovedLeft = false;
+    blackRookMovedRight = false;
+    gameOver = false;
+    undoInProgress = false;
+    redoInProgress = false;
+    window.__animando = false;
+
+    moveHistory = [];
+    ply = 0;
+    if (typeof window !== 'undefined') {
+        window.moveHistory = moveHistory;
+        window.ply = ply;
+        window.gameOver = gameOver;
+        window.promotionPending = promotionPending;
+        window.promotionSquare = promotionSquare;
+        window.enPassantTarget = enPassantTarget;
+        window.whiteHasCastled = whiteHasCastled;
+        window.blackHasCastled = blackHasCastled;
+        window.whiteKingMoved = whiteKingMoved;
+        window.blackKingMoved = blackKingMoved;
+        window.whiteRookMovedLeft = whiteRookMovedLeft;
+        window.whiteRookMovedRight = whiteRookMovedRight;
+        window.blackRookMovedLeft = blackRookMovedLeft;
+        window.blackRookMovedRight = blackRookMovedRight;
+    }
+
+    resetStacks();
+    resetHintHighlights();
+
+    initBoard();
+    currentTurn = 'white';
+    window.currentTurn = currentTurn;
+    window.currentBoard = board;
+    reviewInitial = captureCurrentSnapshot();
+    reviewRetryMode = false;
+
+    const whiteRadio = document.getElementById('humanWhite');
+    const blackRadio = document.getElementById('humanBlack');
+    if (whiteRadio) whiteRadio.checked = humanColor === 'white';
+    if (blackRadio) blackRadio.checked = humanColor === 'black';
+
+    updateTurnMessage();
+
+    if (humanColor === 'black') {
+        scheduleAIMove();
+    }
+
+    const ribbon = document.getElementById('reviewRibbon');
+    if (ribbon) {
+        ribbon.textContent = '';
+        ribbon.classList.add('hidden');
+    }
+    setHintLabel();
+    const showBtn = document.getElementById('showButton');
+    if (showBtn) showBtn.textContent = 'Mostrar';
+    setReviewActionsEnabled(false);
+    updateReviewActionVisibility();
+    setReviewPanelVisible(false);
+}
+
+// Patch isCheckmate to disparar revisão ao final
+if (typeof window !== 'undefined' && typeof window.isCheckmate === 'function' && !window.__isCheckmatePatched) {
+    const originalIsCheckmate = window.isCheckmate;
+    window.isCheckmate = function(color, boardState, isSimulation = false) {
+        const result = originalIsCheckmate(color, boardState, isSimulation);
+        if (result && !isSimulation) {
+            gameOver = true;
+            window.gameOver = true;
+            reviewAvailable = true;
+        }
+        return result;
+    };
+    window.__isCheckmatePatched = true;
 }
 
 // Adicione este listener para atualizar o rating da IA a partir do
@@ -72,18 +236,190 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     const undoButton = document.getElementById('undoButton');
     if (undoButton) {
-        undoButton.addEventListener('click', () => undoMove());
+        undoButton.addEventListener('click', async () => {
+            if (reviewActive) {
+                if (reviewRetryMode) {
+                    updateGameMessage('Modo tentativa ativo. Clique em Continuar para voltar à revisão.');
+                    return;
+                }
+                if (bestPreviewActive) {
+                    if (reviewLineIndex > 1) {
+                        showBestLineAtStep(reviewLineIndex - 1);
+                        updateGameMessage('Use Próximo para avançar na linha sugerida; Continuar para voltar à revisão.');
+                    } else {
+                        exitBestLineDemo();
+                        updateGameMessage('Revisão ativa. Use Voltar/Próximo para navegar.');
+                    }
+                    return;
+                }
+                if (!reviewShowing) {
+                    updateGameMessage('Clique em Mostrar para iniciar a revisão.');
+                    return;
+                }
+                await showReviewPosition(reviewIndex - 1, true);
+                return;
+            }
+            undoMove();
+        });
     }
 
     const nextButton = document.getElementById('nextButton');
     if (nextButton) {
-        nextButton.addEventListener('click', () => redoMove());
+        nextButton.addEventListener('click', async () => {
+            if (reviewActive) {
+                if (reviewRetryMode) {
+                    updateGameMessage('Modo tentativa ativo. Clique em Continuar para voltar à revisão.');
+                    return;
+                }
+                if (bestPreviewActive) {
+                    if (reviewLineIndex < reviewLineMoves.length) {
+                        await applyLineStep(reviewLineIndex);
+                        updateGameMessage('Use Voltar para recuar na linha; Continuar para voltar à revisão.');
+                    } else {
+                        updateGameMessage('Linha sugerida chegou ao fim. Clique em Continuar para voltar à revisão.');
+                    }
+                    return;
+                }
+                if (!reviewShowing) {
+                    updateGameMessage('Clique em Mostrar para iniciar a revisão.');
+                    return;
+                }
+                await showReviewPosition(reviewIndex + 1, true);
+                return;
+            }
+            redoMove();
+        });
     }
 
     const hintButton = document.getElementById('hintButton');
     if (hintButton) {
         hintButton.addEventListener('click', showHints);
     }
+    const showButton = document.getElementById('showButton');
+    if (showButton) {
+        showButton.addEventListener('click', async () => {
+            if (showButton.disabled) return;
+            if (!reviewActive) {
+                updateGameMessage('Inicie a revisão para usar Mostrar.');
+                return;
+            }
+            if (bestPreviewActive && reviewLineExpanded) {
+                exitBestLineDemo();
+                return;
+            }
+            if (bestPreviewActive) {
+                if (reviewLineIndex < reviewLineMoves.length) {
+                    await applyLineStep(reviewLineIndex);
+                    reviewLineExpanded = true;
+                    showButton.textContent = 'Ocultar';
+                    updateReviewActionCtas(getCurrentReviewEntry());
+                    updateGameMessage('Linha sugerida em exibição. Clique em Ocultar para voltar à análise.');
+                } else {
+                    updateGameMessage('Linha sugerida chegou ao fim. Clique em Continuar para voltar à revisão.');
+                }
+                return;
+            }
+            const currentEntry = getCurrentReviewEntry();
+            if (currentEntry && currentEntry.requiresSuggestion) {
+                await playBetterLine();
+                if (bestPreviewActive && reviewLineIndex < reviewLineMoves.length) {
+                    await applyLineStep(reviewLineIndex);
+                    reviewLineExpanded = true;
+                    showButton.textContent = 'Ocultar';
+                    updateReviewActionCtas(getCurrentReviewEntry());
+                }
+            } else {
+                updateGameMessage('Sem continuação sugerida para este lance.');
+            }
+        });
+    }
+
+    const bestButton = document.getElementById('bestButton');
+    if (bestButton) {
+        bestButton.addEventListener('click', () => {
+            if (bestButton.disabled) return;
+            playBetterLine();
+        });
+    }
+
+    const exitReviewButton = document.getElementById('exitReviewButton');
+    if (exitReviewButton) {
+        exitReviewButton.addEventListener('click', () => {
+            if (bestPreviewActive || reviewRetryMode) {
+                exitBestLineDemo();
+                return;
+            }
+            exitReviewMode();
+            updateGameMessage('Revisão encerrada. Você pode continuar de onde parou.');
+        });
+    }
+
+    const menuButton = document.getElementById('menuButton');
+    if (menuButton) {
+        menuButton.addEventListener('click', () => {
+            if (reviewAvailable) {
+                showReviewPrompt();
+            } else {
+                updateGameMessage('Partida em andamento. Conclua para revisar.');
+            }
+        });
+    }
+
+    const reviewStartBtn = document.getElementById('reviewStartBtn');
+    if (reviewStartBtn) {
+        reviewStartBtn.addEventListener('click', () => {
+            enterReviewMode();
+        });
+    }
+
+    const reviewCloseBtn = document.getElementById('reviewCloseBtn');
+    if (reviewCloseBtn) {
+        reviewCloseBtn.addEventListener('click', () => {
+            hideReviewPrompt();
+        });
+    }
+
+    document.querySelectorAll('[data-review-nav]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+            if (!reviewActive || !reviewActionsEnabled) return;
+            if (reviewRetryMode) {
+                updateGameMessage('Modo tentativa ativo. Clique em Continuar para voltar à revisão.');
+                return;
+            }
+            const action = btn.dataset.reviewNav;
+            if (bestPreviewActive) {
+                if (action === 'start') {
+                    showBestLineAtStep(0);
+                } else if (action === 'prev') {
+                    if (reviewLineIndex > 1) showBestLineAtStep(reviewLineIndex - 1);
+                    else exitBestLineDemo();
+                } else if (action === 'next') {
+                    if (reviewLineIndex < reviewLineMoves.length) await applyLineStep(reviewLineIndex);
+                    else updateGameMessage('Linha sugerida chegou ao fim. Clique em Continuar para voltar à revisão.');
+                } else if (action === 'end') {
+                    if (reviewLineMoves.length) await applyLineStep(reviewLineMoves.length - 1);
+                }
+                return;
+            }
+            if (action === 'start') {
+                await showReviewPosition(0, true);
+            } else if (action === 'prev') {
+                await showReviewPosition(reviewIndex - 1, true);
+            } else if (action === 'next') {
+                await showReviewPosition(reviewIndex + 1, true);
+            } else if (action === 'end') {
+                await showReviewPosition(reviewMoves.length, true);
+            }
+        });
+    });
+
+    const exportBtn = document.getElementById('exportReviewBtn');
+    if (exportBtn) {
+        exportBtn.addEventListener('click', () => {
+            exportReviewToFile();
+        });
+    }
+
 });
 
 // Função para mostrar o modal da promoção
@@ -165,24 +501,20 @@ function handlePromotionChoice(chosen) {
 function completeMoveAfterPromotion() {
     // ESTA FUNÇÃO AGORA CUIDARÁ DE TODO O FLUXO APÓS A PROMOÇÃO
 
-    // 1. Alterna o turno para a IA
-    currentTurn = 'black';
-    // atualiza as variáveis globais para que a IA tenha a visão correta
+    currentTurn = aiColor;
     window.currentTurn = currentTurn;
     window.currentBoard = board;
-    updateGameMessage("IA (Pretas) está pensando...");
 
-    // 2. Anuncia se o movimento de promoção causou um xeque
     announceCheck();
 
-    // 3. Verifica se o movimento de promoção resultou em xeque-mate
     if (isCheckmate(currentTurn, board)) {
-        // Se for mate, não chama a IA, pois o jogo acabou
         return; 
     }
 
-    // 4. Chama a IA para fazer sua jogada
-    scheduleAIMove();
+    updateTurnMessage();
+    if (currentTurn === aiColor) {
+        scheduleAIMove();
+    }
 }
 
 
@@ -190,20 +522,24 @@ function switchTurn() {
     
     if(gameOver) return; // Se o jogo acabou, não faz nada.
 
-    if (currentTurn === 'white') {
-        currentTurn = 'black';
-        // Atualize as variáveis globais usadas pela IA
-        window.currentTurn = currentTurn;
-        window.currentBoard = board;
-        updateGameMessage("IA (Pretas) está pensando...");
-        // Chama a IA após atualização dos estados globais
+    currentTurn = currentTurn === 'white' ? 'black' : 'white';
+    window.currentTurn = currentTurn;
+    window.currentBoard = board;
+
+    updateTurnMessage();
+
+    if (reviewRetryMode) {
+        setTimeout(() => {
+            if (reviewRetryMode) {
+                showBestHintArrow().catch(() => {});
+            }
+        }, 20);
+        return;
+    }
+
+    if (currentTurn === aiColor) {
         scheduleAIMove();
     } else {
-        currentTurn = 'white';
-        // Atualize as variáveis globais usadas pela IA
-        window.currentTurn = currentTurn;
-        window.currentBoard = board;
-        updateGameMessage("Sua vez (Brancas)");
         if (aiMoveTimeout) {
             clearTimeout(aiMoveTimeout);
             aiMoveTimeout = null;
@@ -242,19 +578,29 @@ function updateEnPassantTarget(piece, fromRow, toRow, toCol) {
 function renderBoard() {
     const table = document.querySelector('.chessboard');
     table.innerHTML = '';
+    table.classList.toggle('flipped', humanColor === 'black');
+    const isFlipped = humanColor === 'black';
+    const fileRow = isFlipped ? 0 : 7;
+    const rankCol = isFlipped ? 7 : 0;
 
     for (let i = 0; i < 8; i++) {
         const row = document.createElement('tr');
         for (let j = 0; j < 8; j++) {
             const cell = document.createElement('td');
-            // Aplicar classes corretamente
+            cell.dataset.row = String(i);
+            cell.dataset.col = String(j);
             const baseClass = (i + j) % 2 === 0 ? 'white' : 'black';
             cell.className = baseClass;
+            if (i === fileRow) {
+                cell.dataset.file = String.fromCharCode(97 + j);
+            }
+            if (j === rankCol) {
+                cell.dataset.rank = String(8 - i);
+            }
 
-            //Para destacar a peça selecionada
             if (selectedPiece && selectedPiece.row === i && selectedPiece.col === j) {
                 cell.classList.add('selected');
-            }   
+            }
             cell.onclick = async () => { await makeMove(i, j); };
 
             const piece = board[i][j];
@@ -266,7 +612,7 @@ function renderBoard() {
         }
         table.appendChild(row);
     }
-    
+
     applyHintHighlights();
 }
 
@@ -274,7 +620,7 @@ function renderBoard() {
 function deselectPiece() {
     selectedPiece = null;
     renderBoard();
-    updateGameMessage(`Turno das ${currentTurn === 'white' ? 'Brancas' : 'Pretas'}`);
+    updateTurnMessage();
 }
 
 // Função para alterar o formato das peças para símbolos Unicode
@@ -314,18 +660,11 @@ function applyHintHighlights() {
     if (!Array.isArray(hintHighlights) || hintHighlights.length === 0) return;
     const table = document.querySelector('.chessboard');
     if (!table) return;
-    const rows = table.querySelectorAll('tr');
     hintHighlights.forEach(move => {
-        const sourceRow = rows[move.from.row];
-        const targetRow = rows[move.to.row];
-        if (sourceRow) {
-            const sourceCell = sourceRow.children[move.from.col];
-            if (sourceCell) sourceCell.classList.add('hint-source');
-        }
-        if (targetRow) {
-            const targetCell = targetRow.children[move.to.col];
-            if (targetCell) targetCell.classList.add('hint-target');
-        }
+        const fromCell = table.querySelector(`td[data-row="${move.from.row}"][data-col="${move.from.col}"]`);
+        const toCell = table.querySelector(`td[data-row="${move.to.row}"][data-col="${move.to.col}"]`);
+        if (fromCell) fromCell.classList.add('hint-source');
+        if (toCell) toCell.classList.add('hint-target');
     });
 }
 
@@ -339,6 +678,100 @@ function resetHintHighlights() {
 }
 if (typeof window !== 'undefined') {
     window.resetHintHighlights = resetHintHighlights;
+}
+
+function removeHintArrow() {
+    const layer = document.getElementById('hintArrowLayer');
+    if (layer && layer.parentNode) layer.parentNode.removeChild(layer);
+}
+
+function getCellCenter(row, col) {
+    const cell = document.querySelector(`.chessboard td[data-row="${row}"][data-col="${col}"]`);
+    if (!cell) return null;
+    const r = cell.getBoundingClientRect();
+    return {
+        x: r.left + r.width / 2 + window.scrollX,
+        y: r.top + r.height / 2 + window.scrollY,
+        w: r.width,
+        h: r.height
+    };
+}
+
+function drawHintArrow(move) {
+    removeHintArrow();
+    const fromC = getCellCenter(move.from.row, move.from.col);
+    const toC = getCellCenter(move.to.row, move.to.col);
+    if (!fromC || !toC) return;
+
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('id', 'hintArrowLayer');
+    svg.setAttribute('width', `${document.documentElement.scrollWidth}`);
+    svg.setAttribute('height', `${document.documentElement.scrollHeight}`);
+    svg.style.position = 'absolute';
+    svg.style.top = '0';
+    svg.style.left = '0';
+    svg.style.pointerEvents = 'none';
+    svg.style.zIndex = '5000';
+
+    const isKnight = Math.abs(move.from.row - move.to.row) === 2 && Math.abs(move.from.col - move.to.col) === 1
+      || Math.abs(move.from.row - move.to.row) === 1 && Math.abs(move.from.col - move.to.col) === 2;
+
+    const points = [];
+    points.push({ x: fromC.x, y: fromC.y });
+
+    if (isKnight) {
+        const dx = toC.x - fromC.x;
+        const dy = toC.y - fromC.y;
+        const absDx = Math.abs(dx);
+        const absDy = Math.abs(dy);
+        const signX = Math.sign(dx) || 1;
+        const signY = Math.sign(dy) || 1;
+        const primaryHorizontal = absDx > absDy;
+        if (primaryHorizontal) {
+            // move 2 cols horizontally, then 1 vertically
+            points.push({ x: fromC.x + signX * absDx, y: fromC.y });
+        } else {
+            // move 2 rows vertically, then 1 horizontal
+            points.push({ x: fromC.x, y: fromC.y + signY * absDy });
+        }
+    }
+    points.push({ x: toC.x, y: toC.y });
+
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+    path.setAttribute('fill', 'none');
+    path.setAttribute('stroke', '#ff9900');
+    path.setAttribute('stroke-width', '8');
+    path.setAttribute('stroke-linecap', 'butt');
+    path.setAttribute('stroke-linejoin', 'round');
+    path.setAttribute('points', points.map(p => `${p.x},${p.y}`).join(' '));
+    svg.appendChild(path);
+
+    // arrow head (encurta a linha para não invadir a seta)
+    const tip = points[points.length - 1];
+    const prev = points[points.length - 2];
+    const angle = Math.atan2(tip.y - prev.y, tip.x - prev.x);
+    const size = 26;
+    const headOffset = 10;
+    const baseX = tip.x - headOffset * Math.cos(angle);
+    const baseY = tip.y - headOffset * Math.sin(angle);
+
+    // atualiza o último segmento para terminar na base da seta
+    const trimmedPoints = points.slice(0, -1).concat([{ x: baseX, y: baseY }]);
+    path.setAttribute('points', trimmedPoints.map(p => `${p.x},${p.y}`).join(' '));
+    const left = {
+        x: tip.x - size * Math.cos(angle - Math.PI / 6),
+        y: tip.y - size * Math.sin(angle - Math.PI / 6)
+    };
+    const right = {
+        x: tip.x - size * Math.cos(angle + Math.PI / 6),
+        y: tip.y - size * Math.sin(angle + Math.PI / 6)
+    };
+    const head = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+    head.setAttribute('fill', '#ff9900');
+    head.setAttribute('points', `${tip.x},${tip.y} ${left.x},${left.y} ${right.x},${right.y}`);
+    svg.appendChild(head);
+
+    document.body.appendChild(svg);
 }
 
 function parseUciMove(uci) {
@@ -439,17 +872,36 @@ function setCastleFlagsOnMove(piece, fromRow, fromCol, toRow, toCol, capturedPie
 
 // --- sua função makeMove com as flags atualizadas
 async function makeMove(row, col) {
+  if (typeof window !== 'undefined' && typeof window.currentTurn === 'string') {
+    currentTurn = window.currentTurn;
+  }
+  if (reviewActive && !reviewRetryMode) {
+    updateGameMessage('A revisão está ativa. Use Voltar/Próximo ou Continuar.');
+    return;
+  }
   if (gameOver || promotionPending || window.__animando) return;
+  const activeSide = reviewRetryMode ? currentTurn : humanColor;
+  if (currentTurn !== activeSide) {
+    updateTurnMessage();
+    return;
+  }
   resetHintHighlights();
+  removeHintArrow();
 
   if (selectedPiece !== null) {
     const { row: fromRow, col: fromCol } = selectedPiece;
     const piece = board[fromRow][fromCol];
+    const pieceColor = piece === piece.toUpperCase() ? 'white' : 'black';
+    if (pieceColor !== activeSide) {
+      selectedPiece = null;
+      renderBoard();
+      return;
+    }
 
     // deseleciona se clicou na mesma casa
     if (fromRow === row && fromCol === col) {
       selectedPiece = null;
-      updateGameMessage(`Turno das ${currentTurn === 'white' ? 'Brancas' : 'Pretas'}`);
+      updateTurnMessage();
       renderBoard();
       return;
     }
@@ -457,9 +909,8 @@ async function makeMove(row, col) {
     // clicou em outra peça do próprio lado -> troca seleção
     const clickedPiece = board[row][col];
     if (clickedPiece !== undefined) {
-      const isWhitePiece = clickedPiece === clickedPiece.toUpperCase();
-      const isPlayerTurnWhite = currentTurn === 'white';
-      if ((isWhitePiece && isPlayerTurnWhite) || (!isWhitePiece && !isPlayerTurnWhite)) {
+      const clickedColor = clickedPiece === clickedPiece.toUpperCase() ? 'white' : 'black';
+      if (clickedColor === activeSide) {
         selectedPiece = { row, col };
         renderBoard();
         return;
@@ -483,7 +934,13 @@ async function makeMove(row, col) {
       try {
         await window.animateAndApplyMove(
           { from: { row: fromRow, col: fromCol }, to: { row, col }, piece },
-          { actor: 'human', duration: 280, easing: 'ease-in-out' }
+          {
+              actor: reviewRetryMode ? 'analysis' : 'human',
+              duration: 280,
+              easing: 'ease-in-out',
+              skipRecord: reviewRetryMode,
+              skipHistory: reviewRetryMode
+          }
         );
 
         // se abriu modal de promoção, para por aqui (a troca de turno acontece após a escolha)
@@ -510,9 +967,8 @@ async function makeMove(row, col) {
     // selecionar uma peça do lado correto
     const piece = board[row][col];
     if (piece !== undefined) {
-      const isWhitePiece = piece === piece.toUpperCase();
-      const isPlayerTurnWhite = currentTurn === 'white';
-      if ((isWhitePiece && isPlayerTurnWhite) || (!isWhitePiece && !isPlayerTurnWhite)) {
+      const pieceColor = piece === piece.toUpperCase() ? 'white' : 'black';
+      if (pieceColor === activeSide) {
         const kingInCheck = isKingInCheck(currentTurn, board);
         if (kingInCheck && piece.toUpperCase() !== 'K') {
           console.log("Rei em xeque! Você deve mover o rei ou bloquear o ataque.");
@@ -577,51 +1033,1225 @@ function announceCheck(color) {
         return true;
     }
     // Mensagem noraml se não for xeque
-    updateGameMessage(`Turno das ${currentTurn === 'white' ? 'Brancas' : 'Pretas'}`);
+    updateTurnMessage();
     return false;
 }
 
 async function showHints() {
+    if (reviewActive) {
+        if (!reviewRetryMode) {
+            reviewRetryMode = true;
+            reviewRetryAnchorIndex = reviewIndex;
+            const entry = getCurrentReviewEntry();
+            reviewRetryBaseline = entry && entry.snapshot
+                ? cloneSnapshotState(entry.snapshot)
+                : captureCurrentSnapshot();
+            bestPreviewActive = false;
+            reviewLineExpanded = false;
+            reviewLineMoves = [];
+            reviewLineIndex = 0;
+            if (reviewRetryBaseline) {
+                restoreSnapshotState({ ...reviewRetryBaseline, gameOver: false });
+                renderBoard();
+            }
+            setHintLabel();
+            updateReviewActionCtas(getCurrentReviewEntry());
+            updateGameMessage('Modo tentativa ativo. Faça um lance; use Dica para ver seta de melhor jogada.');
+        } else {
+            await showBestHintArrow();
+        }
+        return;
+    }
     if (gameOver || promotionPending || __animando || undoInProgress || redoInProgress) return;
-    resetHintHighlights();
+    if (currentTurn !== humanColor) {
+        updateTurnMessage('As dicas estarão disponíveis no seu turno.');
+        return;
+    }
+    await showBestHintArrow();
+}
 
-    let suggestions = [];
+async function getBestMoveFromEngine(forceMaxDepth = false) {
+    let bestMove = null;
+    const prevRating = typeof window.aiRating === 'number' ? window.aiRating : 2000;
     if (typeof window.getHintMovesFromStockfish === 'function') {
         try {
-            const uciMoves = await window.getHintMovesFromStockfish(3);
-            if (Array.isArray(uciMoves)) {
-                uciMoves.forEach(move => {
-                    const parsed = parseUciMove(move);
-                    if (parsed) suggestions.push(parsed);
-                });
+            if (forceMaxDepth) window.aiRating = 4000;
+            const uciMoves = await window.getHintMovesFromStockfish(1);
+            if (Array.isArray(uciMoves) && uciMoves[0]) {
+                bestMove = parseUciMove(uciMoves[0]);
             }
         } catch (err) {
-            console.error('Erro ao obter dicas do Stockfish:', err);
+            console.error('Erro ao obter dica do Stockfish:', err);
+        } finally {
+            window.aiRating = prevRating;
         }
     }
-
-    if (!suggestions.length && typeof window.generateAllLegalMoves === 'function') {
+    if (!bestMove && typeof window.generateAllLegalMoves === 'function') {
         try {
-            const fallback = window.generateAllLegalMoves(currentTurn, board) || [];
-            const shuffled = shuffleArray(fallback.slice());
-            suggestions = shuffled.slice(0, 3).map(move => ({
-                from: { row: move.from.row, col: move.from.col },
-                to: { row: move.to.row, col: move.to.col }
-            }));
+            const all = window.generateAllLegalMoves(currentTurn, board) || [];
+            if (all[0]) {
+                bestMove = {
+                    from: { row: all[0].from.row, col: all[0].from.col },
+                    to: { row: all[0].to.row, col: all[0].to.col }
+                };
+            }
         } catch (err) {
-            console.error('Erro ao gerar dicas alternativas:', err);
+            console.error('Erro ao gerar dica alternativa:', err);
         }
     }
+    return bestMove;
+}
 
-    suggestions = suggestions.filter(Boolean).slice(0, 3);
-    if (!suggestions.length) {
+async function getBestLineFromEngine(maxPlies = 4) {
+    const moves = [];
+    const prevRating = typeof window.aiRating === 'number' ? window.aiRating : 2000;
+    if (typeof window.getHintMovesFromStockfish === 'function') {
+        try {
+            window.aiRating = 4000;
+            const uciMoves = await window.getHintMovesFromStockfish(maxPlies);
+            if (Array.isArray(uciMoves)) {
+                for (const uci of uciMoves) {
+                    const parsed = parseHistoryMove(uci);
+                    if (parsed) moves.push(parsed);
+                }
+            }
+        } catch (err) {
+            console.error('Erro ao obter linha sugerida:', err);
+        } finally {
+            window.aiRating = prevRating;
+        }
+    }
+    return moves;
+}
+
+async function showBestHintArrow() {
+    resetHintHighlights();
+    removeHintArrow();
+    const bestMove = await getBestMoveFromEngine(true);
+    if (!bestMove) {
         updateGameMessage('Nenhuma dica disponível no momento.');
         return;
     }
-
-    hintHighlights = suggestions;
+    hintHighlights = [bestMove];
     renderBoard();
-    updateGameMessage('Dicas exibidas: casas em verde claro indicam destinos sugeridos.');
+    drawHintArrow(bestMove);
+    updateGameMessage('Melhor lance sugerido em destaque.');
+}
+
+async function playBetterLine() {
+    if (!reviewActive) {
+        updateGameMessage('Inicie a revisão para usar a opção Melhor.');
+        return;
+    }
+    if (reviewRetryMode) {
+        updateGameMessage('Clique em Continuar para sair do modo de tentativa antes de usar Melhor.');
+        return;
+    }
+    reviewRetryMode = false;
+    reviewShowing = true;
+    reviewShowDefaultLabel = true;
+    reviewLineExpanded = false;
+    resetHintHighlights();
+    removeHintArrow();
+    clearReviewMoveBadges();
+    const baselineIndex = Number.isFinite(reviewIndex) ? reviewIndex : 0;
+    if (!reviewTimeline.length) {
+        buildReviewTimeline();
+    }
+    const originalSnapshot = captureCurrentSnapshot();
+    let baselineSnapshot = originalSnapshot;
+    if (reviewTimeline.length) {
+        const clamped = Math.max(0, Math.min(baselineIndex, reviewTimeline.length - 1));
+        const previousIdx = Math.max(0, clamped - 1);
+        const candidate = reviewTimeline[previousIdx] && reviewTimeline[previousIdx].snapshot;
+        if (candidate) {
+            baselineSnapshot = cloneSnapshotState(candidate);
+        }
+    }
+    bestBaseline = baselineSnapshot;
+    reviewShowBaseline = bestBaseline;
+    if (bestBaseline) {
+        restoreSnapshotState({ ...bestBaseline, gameOver: false }, { skipRender: true, skipMessages: true });
+    }
+    updateGameMessage('Obtendo linha sugerida...');
+    reviewLineMoves = await getBestLineFromEngine(4);
+    reviewLineIndex = 0;
+    if (!Array.isArray(reviewLineMoves) || !reviewLineMoves.length) {
+        if (originalSnapshot) {
+            restoreSnapshotState(originalSnapshot);
+        }
+        updateGameMessage('Nenhuma jogada melhor encontrada.');
+        return;
+    }
+    if (bestBaseline) {
+        restoreSnapshotState({ ...bestBaseline, gameOver: false });
+    }
+    const first = reviewLineMoves[0];
+    let animated = false;
+    try {
+        await animateAndApplyMove({
+            from: { row: first.from.row, col: first.from.col },
+            to: { row: first.to.row, col: first.to.col },
+            piece: board[first.from.row][first.from.col],
+            promotion: first.promotion || null
+        }, { actor: 'analysis', duration: BEST_LINE_ANIMATION_DURATION, easing: 'ease-out', skipRecord: true, skipHistory: true, skipTurnSwitch: true });
+        animated = true;
+    } catch (_) {
+        applyReviewMoveInstant(first, 0);
+    }
+    if (animated) {
+        advanceTurnNoAI();
+    }
+    renderBoard();
+    bestPreviewActive = true;
+    reviewLineIndex = 1;
+    const showBtn = document.getElementById('showButton');
+    if (showBtn) showBtn.textContent = 'Mostrar';
+    setHintLabel();
+    updateReviewActionCtas(getCurrentReviewEntry());
+    updateGameMessage('Melhor lance aplicado. Clique em Mostrar para seguir a linha sugerida.');
+}
+
+function updateTurnMessage() {
+    if (reviewRetryMode) {
+        updateGameMessage(`Modo tentativa: jogue pelas ${currentTurn === 'white' ? 'Brancas' : 'Pretas'}.`);
+        return;
+    }
+    if (currentTurn === humanColor) {
+        updateGameMessage(`Sua vez (${humanColor === 'white' ? 'Brancas' : 'Pretas'})`);
+    } else {
+        updateGameMessage(`IA (${currentTurn === 'white' ? 'Brancas' : 'Pretas'}) está pensando...`);
+    }
+}
+if (typeof window !== 'undefined') {
+    window.updateTurnMessage = updateTurnMessage;
+}
+
+function advanceTurnNoAI() {
+    currentTurn = currentTurn === 'white' ? 'black' : 'white';
+    window.currentTurn = currentTurn;
+    window.currentBoard = board;
+}
+
+function showReviewPrompt() {
+    const modal = document.getElementById('reviewModal');
+    if (!modal) return;
+    modal.classList.remove('hidden');
+    reviewActive = false;
+    reviewShowing = false;
+    reviewRetryMode = false;
+    reviewLineMoves = [];
+    reviewLineIndex = 0;
+    reviewLineExpanded = false;
+    reviewShowBaseline = null;
+    reviewRetryBaseline = null;
+    reviewRetryAnchorIndex = 0;
+    reviewBestMoveCache = new Map();
+    reviewBestMoveCache = new Map();
+    updateReviewActionVisibility();
+    setHintLabel();
+    const ribbon = document.getElementById('reviewRibbon');
+    if (ribbon) {
+        ribbon.textContent = '';
+        ribbon.classList.add('hidden');
+    }
+    const status = document.getElementById('reviewStatus');
+    if (status) status.textContent = '';
+    const toggle = document.getElementById('reviewToggleBtn');
+    if (toggle) toggle.textContent = 'Iniciar Revisão';
+    const comment = document.getElementById('reviewComment');
+    if (comment) comment.textContent = '';
+    const commentModal = document.getElementById('reviewCommentModal');
+    if (commentModal) commentModal.textContent = '';
+    const showBtn = document.getElementById('showButton');
+    if (showBtn) showBtn.textContent = 'Mostrar';
+    setReviewActionsEnabled(false);
+    updateReviewActionVisibility();
+    setReviewPanelVisible(false);
+}
+
+function hideReviewPrompt() {
+    const modal = document.getElementById('reviewModal');
+    if (!modal) return;
+    modal.classList.add('hidden');
+}
+
+function captureCurrentSnapshot() {
+    return {
+        board: board.map(r => (Array.isArray(r) ? r.slice() : [])),
+        currentTurn,
+        enPassantTarget: enPassantTarget ? { ...enPassantTarget } : null,
+        promotionPending,
+        promotionSquare: promotionSquare ? { ...promotionSquare } : null,
+        whiteKingMoved,
+        blackKingMoved,
+        whiteRookMovedLeft,
+        whiteRookMovedRight,
+        blackRookMovedLeft,
+        blackRookMovedRight,
+        whiteHasCastled,
+        blackHasCastled,
+        moveHistory: Array.isArray(moveHistory) ? moveHistory.slice() : [],
+        ply,
+        gameOver
+    };
+}
+
+function cloneSnapshotState(state) {
+    if (!state) return null;
+    return {
+        board: Array.isArray(state.board) ? state.board.map(r => (Array.isArray(r) ? r.slice() : [])) : [],
+        currentTurn: state.currentTurn || 'white',
+        enPassantTarget: state.enPassantTarget ? { ...state.enPassantTarget } : null,
+        promotionPending: !!state.promotionPending,
+        promotionSquare: state.promotionSquare ? { ...state.promotionSquare } : null,
+        whiteKingMoved: !!state.whiteKingMoved,
+        blackKingMoved: !!state.blackKingMoved,
+        whiteRookMovedLeft: !!state.whiteRookMovedLeft,
+        whiteRookMovedRight: !!state.whiteRookMovedRight,
+        blackRookMovedLeft: !!state.blackRookMovedLeft,
+        blackRookMovedRight: !!state.blackRookMovedRight,
+        whiteHasCastled: !!state.whiteHasCastled,
+        blackHasCastled: !!state.blackHasCastled,
+        moveHistory: Array.isArray(state.moveHistory) ? state.moveHistory.slice() : [],
+        ply: typeof state.ply === 'number' ? state.ply : 0,
+        gameOver: !!state.gameOver
+    };
+}
+
+function setReviewPanelVisible(visible) {
+    const panel = document.getElementById('reviewPanel');
+    if (panel) panel.classList.toggle('hidden', !visible);
+}
+
+function buildMoveMarkerHtml(entry) {
+    if (!entry || !entry.markerSymbol) return '';
+    const markerClass = entry.markerClass ? ` ${entry.markerClass}` : '';
+    const markerLabel = entry.markerLabel ? ` title="${entry.markerLabel}"` : '';
+    return `<span class="move-pill-marker${markerClass}"${markerLabel}>${entry.markerSymbol}</span>`;
+}
+
+function renderReviewMoveList(activeIndex = reviewIndex) {
+    const list = document.getElementById('reviewMoveList');
+    if (!list) return;
+    if (!Array.isArray(reviewMoves) || !reviewMoves.length) {
+        list.innerHTML = '<div class="review-empty">Nenhum lance registrado.</div>';
+        return;
+    }
+    if (!Array.isArray(reviewTimeline) || reviewTimeline.length !== (reviewMoves.length + 1)) {
+        if (reviewInitial) buildReviewTimeline();
+    }
+    const sanMoves = reviewMoves.map(mv => {
+        const parsed = parseHistoryMove(mv);
+        return parsed ? buildSanLikeFromHistory(parsed) : mv;
+    });
+    const activeMove = Math.max(0, activeIndex);
+    const rows = [];
+    for (let i = 0; i < sanMoves.length; i += 2) {
+        const moveNo = (i / 2) + 1;
+        const whiteIdx = i + 1;
+        const blackIdx = i + 2;
+        const white = sanMoves[i] || '...';
+        const black = sanMoves[i + 1] || '';
+        const whiteActive = activeMove === whiteIdx ? 'is-active' : '';
+        const blackActive = activeMove === blackIdx ? 'is-active' : '';
+        const whiteEntry = Array.isArray(reviewTimeline) ? reviewTimeline[whiteIdx] : null;
+        const blackEntry = Array.isArray(reviewTimeline) ? reviewTimeline[blackIdx] : null;
+        const whiteMarker = buildMoveMarkerHtml(whiteEntry);
+        const blackMarker = buildMoveMarkerHtml(blackEntry);
+        const whiteClass = whiteEntry && whiteEntry.markerClass ? ` ${whiteEntry.markerClass}` : '';
+        const blackClass = blackEntry && blackEntry.markerClass ? ` ${blackEntry.markerClass}` : '';
+        rows.push(`
+            <div class="review-move-row">
+                <span class="move-no">${moveNo}.</span>
+                <button class="move-pill ${whiteActive}${whiteClass}" data-move-idx="${whiteIdx}">
+                    <span class="move-pill-text">${white}</span>${whiteMarker}
+                </button>
+                <button class="move-pill ${blackActive}${blackClass}" data-move-idx="${blackIdx}">
+                    <span class="move-pill-text">${black || '&nbsp;'}</span>${blackMarker}
+                </button>
+            </div>
+        `);
+    }
+    list.innerHTML = rows.join('');
+    list.querySelectorAll('[data-move-idx]').forEach(btn => {
+        btn.addEventListener('click', async (ev) => {
+            const idx = parseInt(ev.currentTarget.dataset.moveIdx, 10);
+            if (Number.isFinite(idx)) {
+                await showReviewPosition(idx, true);
+            }
+        });
+    });
+}
+
+function buildReviewTimeline() {
+    reviewTimeline = [];
+    reviewBestMoveCache = new Map();
+    if (!reviewInitial) {
+        reviewInitial = captureCurrentSnapshot();
+    }
+    if (!Array.isArray(reviewMoves) || !reviewMoves.length) return;
+    const preserved = captureCurrentSnapshot();
+
+    restoreSnapshotState({ ...reviewInitial, gameOver: false }, { skipRender: true, skipMessages: true });
+    const startSnapshot = cloneSnapshotState(captureCurrentSnapshot());
+    reviewTimeline.push({
+        snapshot: startSnapshot,
+        annotation: '',
+        statusLabel: 'Início da partida',
+        lastMove: null
+    });
+
+    for (let i = 0; i < reviewMoves.length; i++) {
+        const mvStr = reviewMoves[i];
+        const mvObj = parseHistoryMove(mvStr);
+        const lastMove = applyReviewMoveInstant(mvObj, i);
+        const snap = cloneSnapshotState(captureCurrentSnapshot());
+        const statusLabel = `Lance ${i + 1} de ${reviewMoves.length}`;
+        reviewTimeline.push({ snapshot: snap, annotation: '', statusLabel, lastMove });
+    }
+
+    for (let i = 0; i < reviewTimeline.length; i++) {
+        if (i === 0) {
+            reviewTimeline[i].annotation = 'Início da partida. Use Próximo para avançar.';
+            reviewTimeline[i].markerSymbol = '';
+            reviewTimeline[i].markerCategory = 'neutral';
+            reviewTimeline[i].markerClass = 'marker-neutral';
+            reviewTimeline[i].markerLabel = '';
+            reviewTimeline[i].requiresSuggestion = false;
+            continue;
+        }
+        const entry = reviewTimeline[i];
+        const previous = reviewTimeline[i - 1];
+        const next = reviewTimeline[i + 1];
+        if (entry.lastMove && next && next.lastMove && next.lastMove.isCheckmate) {
+            entry.lastMove.allowedMate = true;
+        }
+        if (entry.lastMove && next && entry.snapshot && next.snapshot) {
+            const lossInfo = summarizeMaterialLoss(entry.snapshot.board, next.snapshot.board, entry.lastMove.side);
+            if (lossInfo.lossScore > 0) {
+                entry.lastMove.allowedMaterialLoss = lossInfo.lossScore;
+                entry.lastMove.lostPieces = lossInfo.lostPieces;
+            }
+        }
+        const classification = classifyReviewMove(entry.lastMove, next ? next.lastMove : null, i);
+        entry.markerSymbol = classification.symbol;
+        entry.markerCategory = classification.category;
+        entry.markerClass = classification.markerClass;
+        entry.markerLabel = classification.label;
+        entry.requiresSuggestion = !!classification.requiresSuggestion;
+        entry.annotation = buildReviewAnnotation(i, entry.lastMove, previous ? previous.lastMove : null, next ? next.lastMove : null);
+    }
+
+    reviewAnalysisCache = {
+        generatedAt: new Date().toISOString(),
+        moves: reviewMoves.slice(),
+        timeline: reviewTimeline.map((entry, idx) => ({
+            moveNumber: idx,
+            status: entry.statusLabel,
+            annotation: entry.annotation,
+            snapshot: entry.snapshot
+        }))
+    };
+
+    try {
+        localStorage.setItem('lastReviewAnalysis', JSON.stringify(reviewAnalysisCache));
+    } catch (_) {}
+
+    restoreSnapshotState(preserved, { skipRender: true, skipMessages: true });
+    renderBoard();
+    updateTurnMessage();
+}
+
+function exportReviewToFile() {
+    if (!Array.isArray(reviewTimeline) || !reviewTimeline.length) {
+        updateGameMessage('Sem análise para exportar.');
+        return;
+    }
+    const payload = reviewAnalysisCache || {
+        generatedAt: new Date().toISOString(),
+        moves: reviewMoves.slice(),
+        timeline: reviewTimeline.map((entry, idx) => ({
+            moveNumber: idx,
+            status: entry.statusLabel,
+            annotation: entry.annotation,
+            snapshot: entry.snapshot
+        }))
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'review-analysis.json';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => {
+        URL.revokeObjectURL(url);
+        a.remove();
+    }, 50);
+    updateGameMessage('Análise exportada (JSON).');
+}
+
+function coordToAlgebra(row, col) {
+    return String.fromCharCode(97 + col) + (8 - row);
+}
+
+function parseHistoryMove(uci) {
+    const base = parseUciMove(uci);
+    if (!base) return null;
+    return {
+        ...base,
+        promotion: uci && uci.length >= 5 ? uci[4] : null,
+        raw: uci
+    };
+}
+
+function prettyUci(uci) {
+    if (!uci) return '';
+    const core = `${uci.slice(0, 2)}→${uci.slice(2, 4)}`;
+    const promo = uci[4] ? `=${uci[4].toUpperCase()}` : '';
+    return core + promo;
+}
+
+function buildSanLikeFromHistory(mv) {
+    const tempBoard = reviewInitial && reviewInitial.board ? reviewInitial.board.map(r => r.slice()) : board;
+    const piece = tempBoard?.[mv.from.row]?.[mv.from.col];
+    if (!piece) return prettyUci(mv.raw || '');
+    const captured = tempBoard?.[mv.to.row]?.[mv.to.col];
+    const isKing = String(piece).toUpperCase() === 'K';
+    const isCastle = isKing && Math.abs(mv.to.col - mv.from.col) === 2;
+    let finalPiece = piece;
+    if (isCastle) {
+        const rookFromCol = mv.to.col > mv.from.col ? 7 : 0;
+        const rookToCol = mv.to.col > mv.from.col ? 5 : 3;
+        const rook = tempBoard[mv.from.row][rookFromCol];
+        tempBoard[mv.from.row][rookFromCol] = undefined;
+        tempBoard[mv.to.row][rookToCol] = rook;
+        tempBoard[mv.to.row][mv.to.col] = piece;
+        tempBoard[mv.from.row][mv.from.col] = undefined;
+    } else {
+        finalPiece = mv.promotion
+            ? (piece === piece.toUpperCase() ? mv.promotion.toUpperCase() : mv.promotion.toLowerCase())
+            : piece;
+        tempBoard[mv.to.row][mv.to.col] = finalPiece;
+        tempBoard[mv.from.row][mv.from.col] = undefined;
+    }
+    return buildSanLike(piece, mv, captured, isCastle, false, finalPiece);
+}
+
+function describeSequence(startIdx, depth = 3) {
+    if (!Array.isArray(reviewMoves) || !reviewMoves.length) return '...';
+    const slice = reviewMoves.slice(startIdx, startIdx + depth);
+    if (!slice.length) return '...';
+    return slice.map(mv => {
+        const obj = parseHistoryMove(mv);
+        const parsed = obj ? buildSanLikeFromHistory(obj) : mv;
+        return parsed;
+    }).join(', ');
+}
+
+function buildSanLike(piece, mv, capturedPiece, isCastle, isEnPassant, finalPiece) {
+    if (!mv) return '';
+    if (isCastle) return mv.to.col > mv.from.col ? 'O-O' : 'O-O-O';
+    const dest = coordToAlgebra(mv.to.row, mv.to.col);
+    const promo = mv.promotion ? `=${String(mv.promotion).toUpperCase()}` : '';
+    const isPawn = String(piece).toUpperCase() === 'P';
+    if (isPawn) {
+        const capMark = (capturedPiece || isEnPassant) ? 'x' : '';
+        const fromFile = String.fromCharCode(97 + mv.from.col);
+        return `${capMark ? fromFile : ''}${capMark}${dest}${promo}`;
+    }
+    const capMark = (capturedPiece || isEnPassant) ? 'x' : '';
+    return `${String(finalPiece || piece).toUpperCase()}${capMark}${dest}${promo}`;
+}
+
+function applyReviewMoveInstant(mv, moveNumber = 0) {
+    if (!mv || !board) return null;
+    const piece = board?.[mv.from.row]?.[mv.from.col];
+    if (!piece) return null;
+
+    const pieceValues = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+    const isPawn = String(piece).toUpperCase() === 'P';
+    const isKing = String(piece).toUpperCase() === 'K';
+    const isCastle = isKing && Math.abs(mv.to.col - mv.from.col) === 2;
+    let capturedPiece = board?.[mv.to.row]?.[mv.to.col];
+    let isEnPassant = false;
+    let finalPiece = piece;
+    let impactScore = 0;
+
+    if (isCastle) {
+        const rookFromCol = mv.to.col > mv.from.col ? 7 : 0;
+        const rookToCol = mv.to.col > mv.from.col ? 5 : 3;
+        const rook = board[mv.from.row][rookFromCol];
+        board[mv.from.row][rookFromCol] = undefined;
+        board[mv.from.row][mv.from.col] = undefined;
+        board[mv.to.row][mv.to.col] = piece;
+        if (rook) board[mv.to.row][rookToCol] = rook;
+        if (piece === 'K') {
+            whiteHasCastled = true;
+            window.whiteHasCastled = true;
+        } else if (piece === 'k') {
+            blackHasCastled = true;
+            window.blackHasCastled = true;
+        }
+        enPassantTarget = null;
+        window.enPassantTarget = null;
+    } else {
+        isEnPassant = isPawn && mv.from.col !== mv.to.col && !capturedPiece;
+        if (isEnPassant) {
+            const capRow = piece === 'P' ? mv.to.row + 1 : mv.to.row - 1;
+            capturedPiece = board[capRow]?.[mv.to.col];
+            if (board[capRow]) board[capRow][mv.to.col] = undefined;
+        }
+        finalPiece = mv.promotion
+            ? (piece === piece.toUpperCase() ? mv.promotion.toUpperCase() : mv.promotion.toLowerCase())
+            : piece;
+        board[mv.to.row][mv.to.col] = finalPiece;
+        board[mv.from.row][mv.from.col] = undefined;
+        updateEnPassantTarget(piece, mv.from.row, mv.to.row, mv.to.col);
+    }
+
+    if (capturedPiece) {
+        impactScore += pieceValues[String(capturedPiece).toLowerCase()] || 0;
+    }
+    if (mv.promotion) {
+        impactScore += (pieceValues[String(mv.promotion).toLowerCase()] || 0) - (pieceValues.p || 1);
+    }
+
+    if (typeof setCastleFlagsOnMove === 'function') {
+        try {
+            setCastleFlagsOnMove(piece, mv.from.row, mv.from.col, mv.to.row, mv.to.col, capturedPiece);
+        } catch (_) {}
+        whiteKingMoved = !!window.whiteKingMoved;
+        blackKingMoved = !!window.blackKingMoved;
+        whiteRookMovedLeft = !!window.whiteRookMovedLeft;
+        whiteRookMovedRight = !!window.whiteRookMovedRight;
+        blackRookMovedLeft = !!window.blackRookMovedLeft;
+        blackRookMovedRight = !!window.blackRookMovedRight;
+        whiteHasCastled = !!window.whiteHasCastled;
+        blackHasCastled = !!window.blackHasCastled;
+    }
+
+    moveHistory = reviewMoves.slice(0, moveNumber + 1);
+    window.moveHistory = moveHistory;
+
+    currentTurn = currentTurn === 'white' ? 'black' : 'white';
+    window.currentTurn = currentTurn;
+
+    const sanLike = buildSanLike(piece, mv, capturedPiece, isCastle, isEnPassant, finalPiece);
+    const sequence = describeSequence(moveNumber + 1, 3);
+    const moveSide = piece === piece.toUpperCase() ? 'white' : 'black';
+    const movingColor = moveSide === 'white' ? 'Brancas' : 'Pretas';
+    let isMate = false;
+    try {
+        if (typeof window !== 'undefined' && typeof window.isCheckmate === 'function') {
+            isMate = window.isCheckmate(currentTurn, board, true);
+        } else if (typeof isCheckmate === 'function') {
+            isMate = isCheckmate(currentTurn, board, true);
+        }
+    } catch (_) {
+        isMate = false;
+    }
+    return {
+        sanLike,
+        sequence,
+        color: movingColor,
+        side: moveSide,
+        impactScore,
+        isCheckmate: isMate,
+        from: { row: mv.from.row, col: mv.from.col },
+        to: { row: mv.to.row, col: mv.to.col },
+        raw: mv.raw || null
+    };
+}
+
+const MATERIAL_VALUES = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+const MATERIAL_LABELS = { q: 'dama', r: 'torre', b: 'bispo', n: 'cavalo', p: 'peao' };
+
+function countPiecesBySide(boardState) {
+    const counts = {
+        white: { p: 0, n: 0, b: 0, r: 0, q: 0 },
+        black: { p: 0, n: 0, b: 0, r: 0, q: 0 }
+    };
+    if (!Array.isArray(boardState)) return counts;
+    for (let r = 0; r < 8; r++) {
+        const row = boardState[r];
+        if (!Array.isArray(row)) continue;
+        for (let c = 0; c < 8; c++) {
+            const piece = row[c];
+            if (!piece) continue;
+            const side = piece === piece.toUpperCase() ? 'white' : 'black';
+            const type = String(piece).toLowerCase();
+            if (counts[side] && typeof counts[side][type] === 'number') {
+                counts[side][type] += 1;
+            }
+        }
+    }
+    return counts;
+}
+
+function summarizeMaterialLoss(beforeBoard, afterBoard, side) {
+    const before = countPiecesBySide(beforeBoard);
+    const after = countPiecesBySide(afterBoard);
+    const beforeSide = before[side] || {};
+    const afterSide = after[side] || {};
+    const lostPieces = [];
+    let lossScore = 0;
+    ['q', 'r', 'b', 'n', 'p'].forEach((pieceType) => {
+        const diff = (beforeSide[pieceType] || 0) - (afterSide[pieceType] || 0);
+        if (diff > 0) {
+            lossScore += diff * (MATERIAL_VALUES[pieceType] || 0);
+            for (let i = 0; i < diff; i++) {
+                lostPieces.push(MATERIAL_LABELS[pieceType] || 'peca');
+            }
+        }
+    });
+    return { lossScore, lostPieces };
+}
+
+function formatLossDetails(lossScore, lostPieces) {
+    if (Array.isArray(lostPieces) && lostPieces.length) {
+        if (lostPieces.length === 1) {
+            return ` Perdeu ${lostPieces[0]}.`;
+        }
+        const unique = Array.from(new Set(lostPieces));
+        if (unique.length === 1) {
+            return ` Perdeu ${lostPieces.length} ${unique[0]}s.`;
+        }
+        return ` Perdeu ${unique.join(' e ')}.`;
+    }
+    if (lossScore > 0) {
+        return ` Perdeu material (${lossScore}).`;
+    }
+    return '';
+}
+
+const REVIEW_MARKERS = {
+    brilliant: { symbol: '!!', label: 'Brilhante', markerClass: 'marker-brilliant', requiresSuggestion: false },
+    excellent: { symbol: '!', label: 'Excelente', markerClass: 'marker-excellent-blue', requiresSuggestion: false },
+    best: { symbol: '★', label: 'Melhor', markerClass: 'marker-best-star', requiresSuggestion: false },
+    excellentThumb: { symbol: '👍', label: 'Excelente', markerClass: 'marker-excellent-thumb', requiresSuggestion: false },
+    good: { symbol: '✓', label: 'Bom', markerClass: 'marker-good-check', requiresSuggestion: false },
+    book: { symbol: '📖', label: 'Livro', markerClass: 'marker-book', requiresSuggestion: false },
+    inaccuracy: { symbol: '?!', label: 'Imprecisão', markerClass: 'marker-inaccuracy', requiresSuggestion: true },
+    error: { symbol: '?', label: 'Erro', markerClass: 'marker-error', requiresSuggestion: true },
+    missed: { symbol: 'X', label: 'Chance Perdida', markerClass: 'marker-missed', requiresSuggestion: true },
+    blunder: { symbol: '??', label: 'Gafe', markerClass: 'marker-blunder', requiresSuggestion: true },
+    neutral: { symbol: '', label: '', markerClass: 'marker-neutral', requiresSuggestion: false }
+};
+
+function getReviewMarker(key) {
+    return REVIEW_MARKERS[key] || REVIEW_MARKERS.neutral;
+}
+
+function classifyReviewMove(lastMove, nextMove, moveIndex = 0) {
+    const wrap = (key) => {
+        const marker = getReviewMarker(key);
+        return {
+            symbol: marker.symbol,
+            label: marker.label,
+            markerClass: marker.markerClass,
+            category: key,
+            requiresSuggestion: !!marker.requiresSuggestion
+        };
+    };
+
+    if (!lastMove) return wrap('neutral');
+
+    const materialLoss = Number(lastMove.allowedMaterialLoss || 0);
+    const sanLike = String(lastMove.sanLike || '');
+    const moveImpact = Number(lastMove.impactScore || 0);
+    const isOpeningBookMove = moveIndex <= 12 && !/[x+#=]/.test(sanLike);
+
+    if (lastMove.isCheckmate) return wrap('brilliant');
+    if (lastMove.allowedMate && nextMove && nextMove.isCheckmate) return wrap('blunder');
+    if (materialLoss >= 5) return wrap('blunder');
+    if (materialLoss >= 3) return wrap('error');
+    if (materialLoss > 0) return wrap('missed');
+    if (isOpeningBookMove) return wrap('book');
+    if (moveImpact >= 8) return wrap('brilliant');
+    if (moveImpact >= 5) return wrap('excellent');
+    if (moveImpact >= 3) return wrap('best');
+    if (moveImpact >= 2) return wrap('excellentThumb');
+    if (moveImpact >= 1) return wrap('good');
+    if (moveImpact < 0) return wrap('inaccuracy');
+    return wrap('good');
+}
+
+function getCurrentReviewEntry() {
+    if (!Array.isArray(reviewTimeline) || !reviewTimeline.length) return null;
+    const idx = Math.max(0, Math.min(reviewIndex, reviewTimeline.length - 1));
+    return reviewTimeline[idx] || null;
+}
+
+function clearReviewMoveBadges() {
+    document.querySelectorAll('.review-move-badge').forEach((el) => el.remove());
+}
+
+function drawReviewMoveBadge(entry) {
+    clearReviewMoveBadges();
+    if (!entry || !entry.lastMove || !entry.lastMove.to || !entry.markerSymbol) return;
+    const cell = document.querySelector(`.chessboard td[data-row="${entry.lastMove.to.row}"][data-col="${entry.lastMove.to.col}"]`);
+    if (!cell) return;
+    const badge = document.createElement('span');
+    const markerClass = entry.markerClass ? ` ${entry.markerClass}` : '';
+    badge.className = `review-move-badge${markerClass}`;
+    badge.textContent = entry.markerSymbol;
+    if (entry.markerLabel) badge.title = entry.markerLabel;
+    cell.appendChild(badge);
+}
+
+function updateReviewActionCtas(entry = null) {
+    const showBtn = document.getElementById('showButton');
+    const bestBtn = document.getElementById('bestButton');
+    if (!showBtn || !bestBtn) return;
+
+    showBtn.classList.remove('review-action-hot', 'review-action-active', 'review-action-muted');
+    bestBtn.classList.remove('review-action-hot', 'review-action-active', 'review-action-muted');
+
+    if (!reviewActive || !reviewActionsEnabled) return;
+
+    if (reviewRetryMode) {
+        showBtn.classList.add('review-action-muted');
+        bestBtn.classList.add('review-action-muted');
+        return;
+    }
+
+    if (bestPreviewActive) {
+        bestBtn.classList.add('review-action-muted');
+        if (reviewLineExpanded) {
+            showBtn.classList.add('review-action-active');
+        } else if (reviewLineIndex < reviewLineMoves.length) {
+            showBtn.classList.add('review-action-hot');
+        } else {
+            showBtn.classList.add('review-action-muted');
+        }
+        return;
+    }
+
+    const target = entry || getCurrentReviewEntry();
+    if (target && target.requiresSuggestion) {
+        bestBtn.classList.add('review-action-hot');
+        showBtn.classList.add('review-action-hot');
+    }
+}
+
+async function getSuggestedMoveForReviewIndex(index) {
+    if (!Number.isFinite(index) || index <= 0) return null;
+    if (reviewBestMoveCache instanceof Map && reviewBestMoveCache.has(index)) {
+        return reviewBestMoveCache.get(index);
+    }
+    const before = reviewTimeline[index - 1];
+    if (!before || !before.snapshot) return null;
+    const restore = captureCurrentSnapshot();
+    let best = null;
+    try {
+        restoreSnapshotState(cloneSnapshotState(before.snapshot), { skipRender: true, skipMessages: true });
+        best = await getBestMoveFromEngine(true);
+    } catch (_) {
+        best = null;
+    } finally {
+        restoreSnapshotState(restore, { skipRender: true, skipMessages: true });
+    }
+    if (reviewBestMoveCache instanceof Map) {
+        reviewBestMoveCache.set(index, best || null);
+    }
+    return best || null;
+}
+
+async function updateReviewGuidance(entry, idx) {
+    resetHintHighlights();
+    removeHintArrow();
+    clearReviewMoveBadges();
+    if (!entry) return;
+    drawReviewMoveBadge(entry);
+    if (!entry.requiresSuggestion || bestPreviewActive || reviewRetryMode) return;
+    const suggestion = await getSuggestedMoveForReviewIndex(idx);
+    if (idx !== reviewIndex) return; // evita aplicar seta atrasada
+    if (suggestion) {
+        hintHighlights = [suggestion];
+        applyHintHighlights();
+        drawHintArrow(suggestion);
+    }
+}
+
+function buildReviewAnnotation(idx, lastMove, previousMove, nextMove) {
+    if (!lastMove) return 'Início da partida. Use Próximo para avançar.';
+    setReviewActionsEnabled(true);
+    const classification = classifyReviewMove(lastMove, nextMove, idx);
+    const moveText = lastMove.sanLike ? `${lastMove.sanLike}${lastMove.isCheckmate ? '#' : ''}` : '';
+    const symbol = classification.symbol || '';
+    const label = classification.label || 'Lance';
+    const seqText = lastMove.sequence && lastMove.sequence !== '...' ? ` Continuação da partida: ${lastMove.sequence}.` : '';
+    const extraHint = classification.requiresSuggestion ? ' Use "Melhor" para ver uma opção superior.' : '';
+
+    if (lastMove.isCheckmate) {
+        const prevText = previousMove && previousMove.color && previousMove.sanLike
+            ? ` O lance anterior das ${previousMove.color} (${previousMove.sanLike}) foi uma gafe que permitiu o mate.`
+            : '';
+        return `${symbol} ${lastMove.color}: ${moveText}. ${label}. Xeque-mate!${prevText}`;
+    }
+    if (lastMove.allowedMate && nextMove && nextMove.isCheckmate) {
+        const winnerName = nextMove.color ? `das ${nextMove.color}` : 'do adversário';
+        return `${symbol} ${lastMove.color}: ${moveText}. ${label}: permitiu xeque-mate imediato ${winnerName}.${extraHint}`;
+    }
+    if (lastMove.allowedMaterialLoss >= 3) {
+        const severityText = classification.category === 'blunder'
+            ? 'Erro grave: entregou material.'
+            : 'Erro: perdeu material.';
+        const lossDetail = formatLossDetails(lastMove.allowedMaterialLoss || 0, lastMove.lostPieces);
+        return `${symbol} ${lastMove.color}: ${moveText}. ${label}. ${severityText}${lossDetail}${extraHint}${seqText}`;
+    }
+    if (classification.category === 'book') {
+        return `${symbol} ${lastMove.color}: ${moveText}. ${label}: segue teoria de abertura.${seqText}`;
+    }
+    if (classification.category === 'missed') {
+        return `${symbol} ${lastMove.color}: ${moveText}. ${label}: havia continuação mais forte.${extraHint}${seqText}`;
+    }
+    if (classification.category === 'inaccuracy') {
+        return `${symbol} ${lastMove.color}: ${moveText}. ${label}.${extraHint}${seqText}`;
+    }
+    return `${symbol} ${lastMove.color}: ${moveText}. ${label}.${seqText}`;
+}
+
+async function showReviewPosition(idx, withAnimation = false) {
+    if (!reviewActive) return;
+    if (!reviewShowing) {
+        updateGameMessage('Clique em Mostrar para iniciar a revisão.');
+        return;
+    }
+    if (!Array.isArray(reviewMoves) || reviewMoves.length === 0) {
+        updateGameMessage('Sem lances para revisar.');
+        return;
+    }
+    if (!reviewTimeline.length) {
+        buildReviewTimeline();
+    }
+    if (!reviewTimeline.length) {
+        updateGameMessage('Sem lances para revisar.');
+        return;
+    }
+    const clamped = Math.max(0, Math.min(idx, reviewMoves.length));
+    reviewIndex = clamped;
+    const target = reviewTimeline[clamped];
+    const previous = clamped > 0 ? reviewTimeline[clamped - 1] : null;
+
+    if (withAnimation && previous && previous.snapshot && target && target.snapshot) {
+        restoreSnapshotState(cloneSnapshotState(previous.snapshot), { skipMessages: true });
+        renderBoard();
+        const mvObj = parseHistoryMove(reviewMoves[clamped - 1]);
+        if (mvObj && typeof animateAndApplyMove === 'function') {
+            const piece = board?.[mvObj.from.row]?.[mvObj.from.col];
+            if (piece !== undefined) {
+                try {
+                    await animateAndApplyMove({
+                        from: { row: mvObj.from.row, col: mvObj.from.col },
+                        to: { row: mvObj.to.row, col: mvObj.to.col },
+                        piece,
+                        promotion: mvObj.promotion || null
+                    }, { actor: 'analysis', duration: 220, easing: 'ease-out', skipHistory: true, skipTurnSwitch: true, skipRecord: true });
+                } catch (_) {
+                    applyReviewMoveInstant(mvObj, clamped - 1);
+                }
+            }
+        }
+    }
+
+    if (target && target.snapshot) {
+        restoreSnapshotState(cloneSnapshotState(target.snapshot));
+    }
+
+    const status = document.getElementById('reviewStatus');
+    if (status && target) {
+        status.textContent = target.statusLabel || (clamped === 0 ? 'Início da partida' : `Lance ${clamped} de ${reviewMoves.length}`);
+    }
+    const annotation = target ? target.annotation : '';
+    const commentEl = document.getElementById('reviewComment');
+    if (commentEl) commentEl.textContent = annotation;
+    const commentModal = document.getElementById('reviewCommentModal');
+    if (commentModal) commentModal.textContent = annotation;
+    renderReviewMoveList(reviewIndex);
+    updateReviewActionCtas(target);
+    await updateReviewGuidance(target, clamped);
+}
+
+function enterReviewMode() {
+    if (reviewToggleBlocked) return;
+    if (!Array.isArray(window.moveHistory) || window.moveHistory.length === 0) {
+        updateGameMessage('Sem lances para revisar.');
+        return;
+    }
+    reviewBaseline = captureCurrentSnapshot();
+    reviewActive = true;
+    reviewShowing = false;
+    reviewRetryMode = false;
+    bestPreviewActive = false;
+    reviewLineMoves = [];
+    reviewLineIndex = 0;
+    reviewLineExpanded = false;
+    reviewShowBaseline = null;
+    reviewShowDefaultLabel = true;
+    reviewMoves = window.moveHistory.slice();
+    reviewIndex = 0;
+    reviewBestMoveCache = new Map();
+    reviewRetryBaseline = null;
+    reviewRetryAnchorIndex = 0;
+    resetHintHighlights();
+    removeHintArrow();
+    clearReviewMoveBadges();
+    if (!reviewInitial) {
+        reviewInitial = captureCurrentSnapshot();
+    }
+    if (reviewInitial) {
+        restoreSnapshotState({ ...reviewInitial, gameOver: false });
+        renderBoard();
+    }
+    buildReviewTimeline();
+    setReviewPanelVisible(true);
+    renderReviewMoveList(reviewIndex);
+    hideReviewPrompt();
+    reviewShowing = true;
+    reviewShowBaseline = captureCurrentSnapshot();
+    setHintLabel();
+    setReviewActionsEnabled(true);
+    updateReviewActionVisibility();
+    const showBtn = document.getElementById('showButton');
+    if (showBtn) showBtn.textContent = 'Mostrar';
+    const ribbon = document.getElementById('reviewRibbon');
+    if (ribbon) {
+        ribbon.textContent = '';
+        ribbon.classList.add('hidden');
+    }
+    showReviewPosition(0);
+    updateGameMessage('Revisão ativa. Use Voltar/Próximo para navegar.');
+}
+
+function exitReviewMode() {
+    if (!reviewActive) return;
+    reviewActive = false;
+    reviewShowing = false;
+    reviewIndex = 0;
+    reviewRetryMode = false;
+    bestPreviewActive = false;
+    reviewLineMoves = [];
+    reviewLineIndex = 0;
+    reviewLineExpanded = false;
+    reviewShowBaseline = null;
+    reviewRetryBaseline = null;
+    reviewRetryAnchorIndex = 0;
+    if (reviewBaseline) {
+        restoreSnapshotState({
+            ...reviewBaseline,
+            gameOver: reviewBaseline.gameOver
+        });
+        renderBoard();
+    }
+    setHintLabel();
+    setReviewActionsEnabled(false);
+    updateReviewActionVisibility();
+    const commentEl = document.getElementById('reviewComment');
+    if (commentEl) commentEl.textContent = '';
+    const ribbon = document.getElementById('reviewRibbon');
+    if (ribbon) {
+        ribbon.textContent = '';
+        ribbon.classList.add('hidden');
+    }
+    const showBtn = document.getElementById('showButton');
+    if (showBtn) showBtn.textContent = 'Mostrar';
+    setReviewPanelVisible(false);
+    renderReviewMoveList(0);
+    resetHintHighlights();
+    removeHintArrow();
+    clearReviewMoveBadges();
+}
+
+async function toggleReviewShow() {
+    if (!reviewActive) return;
+    if (reviewShowing) {
+        // ocultar
+        reviewShowing = false;
+        reviewRetryMode = false;
+        bestPreviewActive = false;
+        const currentEntry = Array.isArray(reviewTimeline) ? reviewTimeline[Math.max(0, Math.min(reviewIndex, reviewTimeline.length - 1))] : null;
+        if (currentEntry && currentEntry.snapshot) {
+            restoreSnapshotState(cloneSnapshotState(currentEntry.snapshot));
+        } else if (reviewShowBaseline) {
+            restoreSnapshotState({ ...reviewShowBaseline, gameOver: false });
+        } else if (reviewInitial) {
+            restoreSnapshotState({ ...reviewInitial, gameOver: false });
+        }
+        renderBoard();
+        setHintLabel();
+        renderReviewMoveList(reviewIndex);
+        const ribbon = document.getElementById('reviewRibbon');
+        if (ribbon) {
+            ribbon.textContent = '';
+            ribbon.classList.add('hidden');
+        }
+        const showBtn = document.getElementById('showButton');
+        if (showBtn) showBtn.textContent = 'Mostrar';
+    } else {
+        // mostrar a partir do início
+        reviewShowing = true;
+        reviewRetryMode = false;
+        reviewShowDefaultLabel = false;
+        const hasLine = Array.isArray(reviewLineMoves) && reviewLineMoves.length > 0;
+        if (hasLine) {
+            reviewShowBaseline = bestBaseline ? { ...bestBaseline } : captureCurrentSnapshot();
+            if (reviewShowBaseline) {
+                restoreSnapshotState({ ...reviewShowBaseline, gameOver: false });
+                renderBoard();
+            }
+            bestPreviewActive = false;
+            const startIdx = Math.max(0, reviewLineIndex - 1);
+            await applyLineStep(startIdx);
+        } else {
+            if (!reviewTimeline.length) buildReviewTimeline();
+            const targetIdx = Math.max(0, Math.min(reviewIndex, reviewMoves.length));
+            await showReviewPosition(targetIdx);
+        }
+        setHintLabel();
+        const showBtn = document.getElementById('showButton');
+        if (showBtn) showBtn.textContent = 'Ocultar';
+    }
+}
+
+function setHintLabel() {
+    const hintButton = document.getElementById('hintButton');
+    if (!hintButton) return;
+    if (reviewActive) {
+        hintButton.textContent = reviewRetryMode ? 'Dica' : 'Tentar novamente';
+        hintButton.disabled = false;
+    } else {
+        hintButton.textContent = 'Dica';
+        hintButton.disabled = false;
+    }
+    const showBtn = document.getElementById('showButton');
+    if (showBtn) {
+        if (bestPreviewActive && reviewLineExpanded) {
+            showBtn.textContent = 'Ocultar';
+        } else {
+            showBtn.textContent = 'Mostrar';
+        }
+    }
+}
+
+function updateReviewActionVisibility() {
+    const actions = document.getElementById('reviewActions');
+    if (!actions) return;
+    actions.classList.toggle('hidden', !reviewActive);
+}
+
+function setReviewActionsEnabled(enabled) {
+    reviewActionsEnabled = !!enabled;
+    const showBtn = document.getElementById('showButton');
+    const bestBtn = document.getElementById('bestButton');
+    if (showBtn) showBtn.disabled = !reviewActionsEnabled;
+    if (bestBtn) bestBtn.disabled = !reviewActionsEnabled;
+    document.querySelectorAll('[data-review-nav]').forEach(btn => {
+        btn.disabled = !reviewActionsEnabled;
+    });
+    updateReviewActionCtas(getCurrentReviewEntry());
+}
+
+async function applyLineStep(idx) {
+    if (!Array.isArray(reviewLineMoves) || !reviewLineMoves[idx]) return;
+    clearReviewMoveBadges();
+    resetHintHighlights();
+    removeHintArrow();
+    const base = reviewShowBaseline || bestBaseline;
+    if (base) {
+        restoreSnapshotState({ ...base, gameOver: false });
+    }
+    const originalMoves = reviewMoves;
+    const originalHistory = Array.isArray(moveHistory) ? moveHistory.slice() : [];
+    reviewMoves = reviewLineMoves;
+    const duration = bestPreviewActive ? BEST_LINE_ANIMATION_DURATION : 220;
+    for (let i = 0; i <= idx; i++) {
+        const mv = reviewLineMoves[i];
+        if (i === idx && typeof animateAndApplyMove === 'function') {
+            let animated = false;
+            try {
+                await animateAndApplyMove({ from: mv.from, to: mv.to, piece: board[mv.from.row][mv.from.col], promotion: mv.promotion || null }, { actor: 'analysis', duration, easing: 'ease-out', skipAnimation: false, skipRecord: true, skipHistory: true, skipTurnSwitch: true });
+                animated = true;
+            } catch (_) {
+                applyReviewMoveInstant(mv, i);
+            }
+            if (animated) {
+                advanceTurnNoAI();
+            }
+        } else {
+            applyReviewMoveInstant(mv, i);
+        }
+    }
+    renderBoard();
+    reviewMoves = originalMoves;
+    moveHistory = originalHistory.slice();
+    window.moveHistory = moveHistory.slice();
+    reviewLineIndex = idx + 1;
+    setHintLabel();
+    updateReviewActionCtas(getCurrentReviewEntry());
+}
+
+/** Mostra a posição da linha "Melhor" no passo stepIndex (0 = só baseline, 1 = baseline + 1º lance, etc.). */
+function showBestLineAtStep(stepIndex) {
+    const base = reviewShowBaseline || bestBaseline;
+    if (!base || !Array.isArray(reviewLineMoves)) return;
+    clearReviewMoveBadges();
+    resetHintHighlights();
+    removeHintArrow();
+    restoreSnapshotState({ ...base, gameOver: false });
+    const originalMoves = reviewMoves;
+    const originalHistory = Array.isArray(moveHistory) ? moveHistory.slice() : [];
+    reviewMoves = reviewLineMoves;
+    for (let i = 0; i < stepIndex && reviewLineMoves[i]; i++) {
+        applyReviewMoveInstant(reviewLineMoves[i], i);
+    }
+    reviewMoves = originalMoves;
+    moveHistory = originalHistory.slice();
+    window.moveHistory = moveHistory.slice();
+    reviewLineIndex = stepIndex;
+    renderBoard();
+    setHintLabel();
+    updateReviewActionCtas(getCurrentReviewEntry());
+}
+
+/** Sai da demonstração da linha "Melhor" e volta à posição normal da revisão no lance atual. */
+function exitBestLineDemo() {
+    if (!bestPreviewActive && !reviewRetryMode) return;
+    if (reviewRetryMode) {
+        reviewRetryMode = false;
+        if (reviewRetryBaseline && Number.isFinite(reviewRetryAnchorIndex)) {
+            reviewIndex = Math.max(0, Math.min(reviewRetryAnchorIndex, reviewMoves.length));
+        }
+        const entryFromRetry = getCurrentReviewEntry();
+        if (entryFromRetry && entryFromRetry.snapshot) {
+            restoreSnapshotState(cloneSnapshotState(entryFromRetry.snapshot));
+        }
+        reviewRetryBaseline = null;
+        reviewRetryAnchorIndex = 0;
+        clearReviewMoveBadges();
+        renderReviewMoveList(reviewIndex);
+        updateReviewGuidance(entryFromRetry, reviewIndex).catch(() => {});
+        setHintLabel();
+        updateReviewActionCtas(getCurrentReviewEntry());
+        updateGameMessage('Revisão ativa. Use Voltar/Próximo para navegar.');
+        return;
+    }
+    bestPreviewActive = false;
+    reviewLineExpanded = false;
+    const entry = Array.isArray(reviewTimeline) ? reviewTimeline[Math.max(0, Math.min(reviewIndex, reviewTimeline.length - 1))] : null;
+    if (entry && entry.snapshot) {
+        restoreSnapshotState(cloneSnapshotState(entry.snapshot));
+    }
+    reviewShowing = true;
+    reviewShowDefaultLabel = false;
+    reviewShowBaseline = captureCurrentSnapshot();
+    renderReviewMoveList(reviewIndex);
+    updateReviewGuidance(entry, reviewIndex).catch(() => {});
+    setHintLabel();
+    updateReviewActionCtas(entry);
+    updateGameMessage('Revisão ativa. Use Voltar/Próximo para navegar.');
 }
 
 async function undoMove() {
@@ -634,6 +2264,7 @@ async function undoMove() {
     undoInProgress = true;
     try {
         resetHintHighlights();
+        removeHintArrow();
         if (aiMoveTimeout) {
             clearTimeout(aiMoveTimeout);
             aiMoveTimeout = null;
@@ -659,6 +2290,7 @@ async function undoMove() {
         if (snapshot.performedMove) {
             redoStack.push(snapshot);
         }
+        updateTurnMessage();
     } finally {
         undoInProgress = false;
     }
@@ -676,6 +2308,7 @@ async function redoMove() {
     redoInProgress = true;
     try {
         resetHintHighlights();
+        removeHintArrow();
         if (aiMoveTimeout) {
             clearTimeout(aiMoveTimeout);
             aiMoveTimeout = null;
@@ -712,7 +2345,9 @@ async function redoMove() {
     }
 }
 
-function restoreSnapshotState(previous) {
+function restoreSnapshotState(previous, opts = {}) {
+    const skipRender = !!opts.skipRender;
+    const skipMessages = !!opts.skipMessages;
     board = previous.board.map(row => Array.isArray(row) ? row.slice() : new Array(8));
     window.board = board;
     window.currentBoard = board;
@@ -756,12 +2391,17 @@ function restoreSnapshotState(previous) {
 
     selectedPiece = null;
 
-    renderBoard();
+    if (!skipRender) {
+        renderBoard();
+    }
     const modal = document.getElementById('promotion-modal');
     if (modal && !promotionPending) {
         modal.style.display = 'none';
     }
-    announceCheck(currentTurn === 'white' ? 'black' : 'white');
+    if (!skipMessages) {
+        announceCheck(currentTurn === 'white' ? 'black' : 'white');
+        updateTurnMessage();
+    }
 }
 
 //Função para verificar se peça é adversária
@@ -808,6 +2448,7 @@ function isMoveSafe(piece, fromRow, fromCol, toRow, toCol, boardState, move = {}
 
 // Função para inicializar o tabuleiro com as peças em suas posições iniciais
 function initBoard() {
+    board = [];
     const rows = initialBoardFEN.split('/');
     for (let i = 0; i < 8; i++) {
         board.push([]);
@@ -833,7 +2474,7 @@ function initBoard() {
 
     // Renderiza o tabuleiro inicial e mostra mensagem padrão
     renderBoard();
-    updateGameMessage("Jogo iniciado. Turno das Brancas.");
+    updateTurnMessage();
 }
 
 
@@ -872,9 +2513,6 @@ function isLegalMove(piece, fromRow, fromCol, toRow, toCol, boardState, move ={}
     // Verifica se o movimento não coloca/continua o próprio rei em xeque
     return isMoveSafe(piece, fromRow, fromCol, toRow, toCol, boardState, move);
 }
-// Chama a função de inicialização do tabuleiro quando a página carrega
-initBoard();
-
 // ---------------------------------------------------------------------------
 // Compatibilidade com a IA e detecção de xeque-mate
 //

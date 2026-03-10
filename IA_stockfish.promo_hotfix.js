@@ -92,6 +92,13 @@
         return 12; // Stockfish (máximo)
     }
 
+    function currentEngineColor() {
+        if (typeof window !== 'undefined' && typeof window.aiColor === 'string') {
+            return window.aiColor;
+        }
+        return 'black';
+    }
+
     /**
      * Envia a posição atual e comando `go depth N` para o engine e
      * aguarda pela resposta `bestmove`.  Retorna uma Promise que
@@ -139,24 +146,33 @@
      * @returns {string|null} um lance em notação UCI ou null se não houver lance de abertura.
      */
     function chooseRandomOpeningMove() {
-        // Só considera a primeira jogada das pretas: moveHistory.length === 1 (apenas lance branco).
         const hist = Array.isArray(window.moveHistory) ? window.moveHistory : [];
-        if (hist.length !== 1) return null;
-        const whiteMove = hist[0];
-        // Tabela de respostas de abertura: para cada lance inicial das brancas, forneça
-        // uma lista de respostas plausíveis.  Adicione mais lances se desejar.
-        const openingResponses = {
-            'e2e4': ['e7e5', 'c7c5', 'e7e6', 'c7c6'], // e5 (abertura aberta), Siciliana, Francesa, Caro-Kann
-            'd2d4': ['d7d5', 'g8f6', 'g7g6', 'e7e6'], // d5 (Gambito dama), Nf6 (Indiana), g6 (Moderna), e6 (Francesa)
-            'c2c4': ['e7e5', 'g8f6', 'c7c5', 'e7e6'], // Inglesa: e5, Nf6, c5, e6
-            'g2g3': ['d7d5', 'g8f6', 'e7e5'], // Ataque fianchetto, respostas d5/Nf6/e5
-            'f2f4': ['e7e5', 'd7d5'], // Abertura Bird: e5/d5
-        };
-        const options = openingResponses[whiteMove];
-        if (!options) return null;
-        // Seleciona uma resposta aleatória
-        const idx = Math.floor(Math.random() * options.length);
-        return options[idx];
+        const engineColor = currentEngineColor();
+
+        if (engineColor === 'white') {
+            if (hist.length !== 0) return null;
+            const whiteOpenings = ['e2e4', 'd2d4', 'c2c4', 'g1f3'];
+            const idx = Math.floor(Math.random() * whiteOpenings.length);
+            return whiteOpenings[idx];
+        }
+
+        if (engineColor === 'black') {
+            if (hist.length !== 1) return null;
+            const whiteMove = hist[0];
+            const openingResponses = {
+                'e2e4': ['e7e5', 'c7c5', 'e7e6', 'c7c6'],
+                'd2d4': ['d7d5', 'g8f6', 'g7g6', 'e7e6'],
+                'c2c4': ['e7e5', 'g8f6', 'c7c5', 'e7e6'],
+                'g2g3': ['d7d5', 'g8f6', 'e7e5'],
+                'f2f4': ['e7e5', 'd7d5'],
+            };
+            const options = openingResponses[whiteMove];
+            if (!options) return null;
+            const idx = Math.floor(Math.random() * options.length);
+            return options[idx];
+        }
+
+        return null;
     }
 
     /**
@@ -286,6 +302,7 @@
      */
     async function chooseMoveWithMistakes() {
         const rating = typeof window.aiRating === 'number' ? window.aiRating : 2000;
+        const engineColor = currentEngineColor();
         // Primeiro, verifique se há um lance de abertura aleatório para a primeira jogada das pretas.
         const opening = chooseRandomOpeningMove();
         if (opening) return opening;
@@ -305,7 +322,7 @@
             // Escolhe um lance totalmente aleatório entre os lances legais
             try {
                 if (typeof window.generateAllLegalMoves === 'function' && Array.isArray(window.board)) {
-                    const legalMoves = window.generateAllLegalMoves('black', window.board);
+                    const legalMoves = window.generateAllLegalMoves(engineColor, window.board);
                     if (legalMoves && legalMoves.length > 0) {
                         const randIndex = Math.floor(Math.random() * legalMoves.length);
                         const mv = legalMoves[randIndex];
@@ -354,9 +371,10 @@
     }
 
     async function makeComputerMove() {
+        const engineColor = currentEngineColor();
         // Garante que é a vez da IA jogar e o jogo não acabou
         if (typeof window.gameOver !== 'undefined' && window.gameOver) return;
-        if (typeof window.currentTurn !== 'undefined' && window.currentTurn !== 'black') return;
+        if (typeof window.currentTurn !== 'undefined' && window.currentTurn !== engineColor) return;
         // Incrementa o contador de meio-lances
         if (typeof window.ply === 'number') {
             window.ply++;
@@ -416,15 +434,22 @@
                 } catch (e) {}
             }
             if (typeof window.renderBoard === 'function') window.renderBoard();
-            try {
-                if (typeof currentTurn !== 'undefined') {
-                    currentTurn = 'white';
-                }
-            } catch (e) {}
-            window.currentTurn = 'white';
-            if (typeof window.updateGameMessage === 'function') window.updateGameMessage('Sua vez (Brancas)');
-            if (typeof window.announceCheck === 'function') window.announceCheck('white');
         }
+
+        const humanColor = (typeof window !== 'undefined' && window.humanColor) ? window.humanColor : 'white';
+        try {
+            if (typeof currentTurn !== 'undefined') {
+                currentTurn = humanColor;
+            }
+        } catch (e) {}
+        window.currentTurn = humanColor;
+        window.currentBoard = window.board;
+        if (typeof window.updateTurnMessage === 'function') {
+            window.updateTurnMessage();
+        } else if (typeof window.updateGameMessage === 'function') {
+            window.updateGameMessage(humanColor === 'white' ? 'Sua vez (Brancas)' : 'Sua vez (Pretas)');
+        }
+        if (typeof window.announceCheck === 'function') window.announceCheck(humanColor);
     }
 
     // Exponha a função globalmente para ser chamada pelo main.js

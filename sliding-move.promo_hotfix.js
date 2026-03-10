@@ -295,6 +295,9 @@ function markCastleFlags(piece, fromRow, fromCol, toRow, toCol, capturedPiece) {
   const duration = Number.isFinite(opts.duration) ? opts.duration : 220;
   const easing = opts.easing || "ease-out";
   const skip = !!opts.skipAnimation;
+  const skipRecord = !!opts.skipRecord;
+  const skipHistory = !!opts.skipHistory;
+  const skipTurnSwitch = !!opts.skipTurnSwitch;
 
   if (!window.board) throw new Error("board inexistente");
   const fromRow = move.from.row, fromCol = move.from.col;
@@ -311,7 +314,9 @@ function markCastleFlags(piece, fromRow, fromCol, toRow, toCol, capturedPiece) {
       captured: window.board?.[toRow]?.[toCol],
       actor
     };
-    pushUndoSnapshot(metaMove);
+    if (!skipRecord) {
+      pushUndoSnapshot(metaMove);
+    }
   }
 
   // ---- animação (opcional) ----
@@ -422,7 +427,7 @@ function markCastleFlags(piece, fromRow, fromCol, toRow, toCol, capturedPiece) {
   }
 
   // Histórico (só se houve deslocamento real)
-  if (!sameSquare) {
+  if (!sameSquare && !skipHistory) {
     try {
       const suffix = move && move.promotion ? String(move.promotion).toLowerCase() : '';
       const moveString = String.fromCharCode(97 + fromCol) + (8 - fromRow) + String.fromCharCode(97 + toCol) + (8 - toRow) + suffix;
@@ -477,14 +482,16 @@ if (isPromotion) {
     try { window.resetHintHighlights(); } catch (_) {}
   }
 
-// Xeque/xeque-mate + troca de turno
-  const opponentColor = (window.currentTurn === 'white') ? 'black' : 'white';
-  if (typeof window.isCheckmate === "function" && window.isCheckmate(opponentColor, window.board)) {
-    cleanup();
-    return;
+  // Xeque/xeque-mate + troca de turno
+  if (!skipTurnSwitch) {
+    const opponentColor = (window.currentTurn === 'white') ? 'black' : 'white';
+    if (typeof window.isCheckmate === "function" && window.isCheckmate(opponentColor, window.board)) {
+      cleanup();
+      return;
+    }
+    if (typeof window.announceCheck === "function") window.announceCheck(opponentColor);
+    if (typeof window.switchTurn === "function") window.switchTurn();
   }
-  if (typeof window.announceCheck === "function") window.announceCheck(opponentColor);
-  if (typeof window.switchTurn === "function") window.switchTurn();
 
   cleanup();
 }

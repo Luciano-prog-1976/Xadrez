@@ -8,55 +8,113 @@
 <head>
      <!-- Define a codificação de caracteres para evitar problemas com acentos e símbolos -->
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Jogo de Xadrez em JavaScript</title>
     <link rel="stylesheet" href="style.css">
     <link rel="stylesheet" href="pieces_cburnett.css">
 
 </head>
 <body>
-    <h1>Jogo de Xadrez em JavaScript</h1>
-    <div class="game-container">
-        <div class="chessboard-container">
-            <table class="chessboard">
-             <tr>
-                <td class="white" onclick="makeMove(0, 0)"></td>
-                <td class="black" onclick="makeMove(0, 1)"></td>
-             <!-- Mais colunas aqui -->
-             </tr>
-             <!-- Mais linhas aqui -->
-            </table>
-            <div class="board-actions">
-                <button id="undoButton">Voltar</button>
-                <button id="nextButton">Próximo</button>
-                <button id="hintButton">Dica</button>
+    <div class="status-banner">
+        <button id="menuButton" class="menu-button" aria-label="Menu">☰</button>
+        <div id="game-messages">Configure a partida para começar</div>
+    </div>
+    <div id="mainShell" class="hidden">
+        <div class="game-container">
+            <div id="gameArea" class="chessboard-container">
+                <div id="reviewRibbon" class="review-ribbon hidden"></div>
+                <table class="chessboard"></table>
+                <div class="board-actions">
+                    <button id="undoButton">Voltar</button>
+                    <button id="nextButton">Próximo</button>
+                    <button id="hintButton">Dica</button>
+                </div>
+                <div id="reviewActions" class="review-actions hidden">
+                    <button id="showButton" class="ghost-btn">Mostrar</button>
+                    <button id="bestButton" class="primary-btn">Melhor</button>
+                    <button id="exitReviewButton" class="ghost-btn">Continuar</button>
+                </div>
             </div>
+            <aside id="reviewPanel" class="review-panel hidden">
+                <header class="review-panel__header">
+                    <div>
+                        <p class="review-panel__eyebrow">Revisão da Partida</p>
+                        <h3 class="review-panel__title">Linha principal</h3>
+                    </div>
+                    <button id="exportReviewBtn" class="review-export" title="Exportar análise">⤓</button>
+                </header>
+                <div id="reviewMoveList" class="review-move-list"></div>
+                <div id="reviewInsight" class="review-insight">
+                    <div id="reviewComment" class="review-comment"></div>
+                </div>
+                <div class="review-nav-bar">
+                    <button data-review-nav="start" title="Início">⏮</button>
+                    <button data-review-nav="prev" title="Voltar">◀</button>
+                    <button data-review-nav="next" title="Próximo">▶</button>
+                    <button data-review-nav="end" title="Fim">⏭</button>
+                </div>
+            </aside>
         </div>
+    </div>
 
-        <div class = "info-panel"><div id="message-board">
-            <h2>Situação do Jogo</h2>
-            <div id="game-messages">Jogo Iniciado. Brancas começam</div>
-        </div>
-        <div id="difficulty-selector">
-            <h3>Nível da IA</h3>
-            <div class="difficulty-option">
-                <input type="radio" id="levelBeginner" name="difficulty" value="1000" checked>
-                <label for="levelBeginner">Iniciante</label>
+    <div id="reviewModal" class="review-modal hidden">
+        <div class="review-card">
+            <button class="review-close" id="reviewCloseBtn" aria-label="Fechar revisão">×</button>
+            <div class="review-body">
+                <h2>Revisão da Partida</h2>
+                <p id="reviewStatus"></p>
+                <div id="reviewCommentModal" class="review-comment"></div>
             </div>
-            <div class="difficulty-option">
-                <input type="radio" id="levelIntermediate" name="difficulty" value="1600">
-                <label for="levelIntermediate">Intermediário</label>
-            </div>
-            <div class="difficulty-option">
-                <input type="radio" id="levelAdvanced" name="difficulty" value="2000">
-                <label for="levelAdvanced">Avançado</label>
-            </div>
-            <div class="difficulty-option">
-                <input type="radio" id="levelStockfish" name="difficulty" value="2600">
-                <label for="levelStockfish">Stockfish (Máximo)</label>
+            <div class="review-controls-single">
+                <button id="reviewStartBtn" class="primary-btn review-start">Iniciar Revisão</button>
             </div>
         </div>
+    </div>
+
+    <div id="setupModal" class="setup-modal">
+        <div class="setup-card">
+            <div class="setup-step step-active" data-step="difficulty">
+                <h2>Escolha o nível da IA</h2>
+                <div class="options-list">
+                    <label>
+                        <input type="radio" id="levelBeginner" name="difficulty" value="1000" checked>
+                        <span>Iniciante</span>
+                    </label>
+                    <label>
+                        <input type="radio" id="levelIntermediate" name="difficulty" value="1600">
+                        <span>Intermediário</span>
+                    </label>
+                    <label>
+                        <input type="radio" id="levelAdvanced" name="difficulty" value="2000">
+                        <span>Avançado</span>
+                    </label>
+                    <label>
+                        <input type="radio" id="levelStockfish" name="difficulty" value="2600">
+                        <span>Stockfish (Máximo)</span>
+                    </label>
+                </div>
+                <button id="setupNextBtn" class="primary-btn">Próximo</button>
+            </div>
+
+            <div class="setup-step" data-step="color">
+                <h2>Escolha sua cor</h2>
+                <div class="options-list horizontal">
+                    <label>
+                        <input type="radio" id="humanWhite" name="playerColor" value="white" checked>
+                        <span>Brancas</span>
+                    </label>
+                    <label>
+                        <input type="radio" id="humanBlack" name="playerColor" value="black">
+                        <span>Pretas</span>
+                    </label>
+                </div>
+                <div class="setup-actions">
+                    <button id="setupBackBtn" class="ghost-btn">Voltar</button>
+                    <button id="setupStartBtn" class="primary-btn">Começar</button>
+                </div>
+            </div>
         </div>
-    </div>    
+    </div>  
 
     <!-- Modal de promoção (inicialmente oculto)-->
      <div id="promotion-modal" class="modal">
@@ -81,6 +139,55 @@
     <script src="main.promo_hotfix.js"></script>
     <script src="sliding-move.promo_hotfix.js"></script>
     <script src="IA_stockfish.promo_hotfix.js"></script>
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            const setupModal = document.getElementById('setupModal');
+            const setupSteps = setupModal.querySelectorAll('.setup-step');
+            const nextBtn = document.getElementById('setupNextBtn');
+            const backBtn = document.getElementById('setupBackBtn');
+            const startBtn = document.getElementById('setupStartBtn');
+            const gameArea = document.getElementById('gameArea');
+
+            const showStep = (stepName) => {
+                setupSteps.forEach(step => {
+                    step.classList.toggle('step-active', step.getAttribute('data-step') === stepName);
+                });
+            };
+
+            nextBtn.addEventListener('click', () => {
+                const selectedDifficulty = document.querySelector('input[name="difficulty"]:checked');
+                if (!selectedDifficulty) {
+                    alert('Selecione um nível antes de continuar.');
+                    return;
+                }
+                showStep('color');
+            });
+
+            backBtn.addEventListener('click', () => {
+                showStep('difficulty');
+            });
+
+            startBtn.addEventListener('click', () => {
+                const selectedColor = document.querySelector('input[name="playerColor"]:checked');
+                if (!selectedColor) {
+                    alert('Selecione a cor com a qual deseja jogar.');
+                    return;
+                }
+                if (typeof window.updatePlayerColors === 'function') {
+                    window.updatePlayerColors(selectedColor.value);
+                }
+                if (typeof window.startNewGame === 'function') {
+                    window.startNewGame(selectedColor.value);
+                }
+                setupModal.classList.add('hidden');
+                if (gameArea) gameArea.classList.remove('hidden');
+                const mainShell = document.getElementById('mainShell');
+                if (mainShell) mainShell.classList.remove('hidden');
+            });
+
+            showStep('difficulty');
+        });
+    </script>
 
     <!-- O arquivo stockfish.js é carregado pelo Web Worker dentro de IA_stockfish.js -->
     
