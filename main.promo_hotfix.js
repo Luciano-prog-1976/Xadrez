@@ -41,12 +41,16 @@ let reviewTimeline = [];
 let reviewAnalysisCache = null;
 let bestBaseline = null;
 let reviewBestMoveCache = new Map();
+let reviewBestLineCache = new Map();
 let reviewLineExpanded = false;
 let reviewRetryBaseline = null;
 let reviewRetryAnchorIndex = 0;
+let reviewLineForIndex = -1;
+let reviewEngineTaskQueue = Promise.resolve();
+let reviewAnalysisSession = 0;
 
-// Duração da animação na linha "Melhor" (ms) — mais calma para navegação
-const BEST_LINE_ANIMATION_DURATION = 420;
+// Duração da animação na linha "Melhor" (ms)
+const BEST_LINE_ANIMATION_DURATION = 240;
 
 // Rating da IA (define aproximadamente o nível de força)
 // O valor inicial corresponde ao rating 1000.  Este valor será
@@ -125,7 +129,10 @@ function startNewGame(selectedColor = 'white') {
     reviewTimeline = [];
     reviewAnalysisCache = null;
     reviewBestMoveCache = new Map();
+    reviewBestLineCache = new Map();
+    reviewAnalysisSession += 1;
     reviewLineExpanded = false;
+    reviewLineForIndex = -1;
     reviewRetryBaseline = null;
     reviewRetryAnchorIndex = 0;
     updatePlayerColors(selectedColor);
@@ -349,8 +356,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 exitBestLineDemo();
                 return;
             }
-            exitReviewMode();
-            updateGameMessage('Revisão encerrada. Você pode continuar de onde parou.');
+            updateGameMessage('Revisão ativa. Use Voltar/Próximo para navegar.');
         });
     }
 
@@ -775,7 +781,19 @@ function drawHintArrow(move) {
 }
 
 function parseUciMove(uci) {
-    if (!uci || uci.length < 4) return null;
+    if (!uci) return null;
+    if (typeof uci === 'object' && uci.from && uci.to) {
+        const fromRow = Number(uci.from.row);
+        const fromCol = Number(uci.from.col);
+        const toRow = Number(uci.to.row);
+        const toCol = Number(uci.to.col);
+        if ([fromCol, fromRow, toCol, toRow].some(v => Number.isNaN(v) || v < 0 || v > 7)) return null;
+        return {
+            from: { row: fromRow, col: fromCol },
+            to: { row: toRow, col: toCol }
+        };
+    }
+    if (typeof uci !== 'string' || uci.length < 4) return null;
     const fromCol = uci.charCodeAt(0) - 97;
     const fromRow = 8 - parseInt(uci[1], 10);
     const toCol = uci.charCodeAt(2) - 97;
@@ -1050,6 +1068,7 @@ async function showHints() {
             reviewLineExpanded = false;
             reviewLineMoves = [];
             reviewLineIndex = 0;
+            reviewLineForIndex = -1;
             if (reviewRetryBaseline) {
                 restoreSnapshotState({ ...reviewRetryBaseline, gameOver: false });
                 renderBoard();
@@ -1073,7 +1092,20 @@ async function showHints() {
 async function getBestMoveFromEngine(forceMaxDepth = false) {
     let bestMove = null;
     const prevRating = typeof window.aiRating === 'number' ? window.aiRating : 2000;
-    if (typeof window.getHintMovesFromStockfish === 'function') {
+    if (typeof window.getBestMoveFromStockfish === 'function') {
+        try {
+            if (forceMaxDepth) window.aiRating = 4000;
+            const uciMove = await window.getBestMoveFromStockfish();
+            if (typeof uciMove === 'string' && uciMove && uciMove !== '0000') {
+                bestMove = parseUciMove(uciMove);
+            }
+        } catch (err) {
+            console.error('Erro ao obter melhor lance do Stockfish:', err);
+        } finally {
+            window.aiRating = prevRating;
+        }
+    }
+    if (!bestMove && typeof window.getHintMovesFromStockfish === 'function') {
         try {
             if (forceMaxDepth) window.aiRating = 4000;
             const uciMoves = await window.getHintMovesFromStockfish(1);
@@ -1105,7 +1137,22 @@ async function getBestMoveFromEngine(forceMaxDepth = false) {
 async function getBestLineFromEngine(maxPlies = 4) {
     const moves = [];
     const prevRating = typeof window.aiRating === 'number' ? window.aiRating : 2000;
-    if (typeof window.getHintMovesFromStockfish === 'function') {
+    if (typeof window.getPrincipalVariationFromStockfish === 'function') {
+        try {
+            window.aiRating = 4000;
+            const uciMoves = await window.getPrincipalVariationFromStockfish(maxPlies, 900);
+            if (Array.isArray(uciMoves)) {
+                for (const uci of uciMoves) {
+                    const parsed = parseHistoryMove(uci);
+                    if (parsed) moves.push(parsed);
+                }
+            }
+        } catch (err) {
+            console.error('Erro ao obter linha sugerida:', err);
+        } finally {
+            window.aiRating = prevRating;
+        }
+    } else if (typeof window.getHintMovesFromStockfish === 'function') {
         try {
             window.aiRating = 4000;
             const uciMoves = await window.getHintMovesFromStockfish(maxPlies);
@@ -1122,6 +1169,45 @@ async function getBestLineFromEngine(maxPlies = 4) {
         }
     }
     return moves;
+}
+
+async function getSuggestedLineForReviewIndex(index, maxPlies = 4) {
+    if (!Number.isFinite(index) || index <= 0) return [];
+    const sessionId = reviewAnalysisSession;
+    if (reviewBestLineCache instanceof Map && reviewBestLineCache.has(index)) {
+        const cached = reviewBestLineCache.get(index);
+        const resolved = await Promise.resolve(cached);
+        return cloneParsedMoveList(resolved);
+    }
+    const before = Array.isArray(reviewTimeline) ? reviewTimeline[index - 1] : null;
+    if (!before || !before.snapshot) return [];
+
+    const pending = queueReviewEngineTask(async () => {
+        const restore = captureCurrentSnapshot();
+        try {
+            restoreSnapshotState(cloneSnapshotState(before.snapshot), { skipRender: true, skipMessages: true });
+            const line = await getBestLineFromEngine(maxPlies);
+            const cloned = cloneParsedMoveList(line);
+            if (sessionId === reviewAnalysisSession && cloned[0] && reviewBestMoveCache instanceof Map && !reviewBestMoveCache.has(index)) {
+                reviewBestMoveCache.set(index, cloneParsedMove(cloned[0]));
+            }
+            return cloned;
+        } catch (_) {
+            return [];
+        } finally {
+            restoreSnapshotState(restore, { skipRender: true, skipMessages: true });
+        }
+    });
+
+    if (sessionId === reviewAnalysisSession && reviewBestLineCache instanceof Map) {
+        reviewBestLineCache.set(index, pending);
+    }
+    const resolved = await pending;
+    const cloned = cloneParsedMoveList(resolved);
+    if (sessionId === reviewAnalysisSession && reviewBestLineCache instanceof Map) {
+        reviewBestLineCache.set(index, cloned);
+    }
+    return cloneParsedMoveList(cloned);
 }
 
 async function showBestHintArrow() {
@@ -1155,6 +1241,7 @@ async function playBetterLine() {
     removeHintArrow();
     clearReviewMoveBadges();
     const baselineIndex = Number.isFinite(reviewIndex) ? reviewIndex : 0;
+    reviewLineForIndex = baselineIndex;
     if (!reviewTimeline.length) {
         buildReviewTimeline();
     }
@@ -1174,9 +1261,10 @@ async function playBetterLine() {
         restoreSnapshotState({ ...bestBaseline, gameOver: false }, { skipRender: true, skipMessages: true });
     }
     updateGameMessage('Obtendo linha sugerida...');
-    reviewLineMoves = await getBestLineFromEngine(4);
+    reviewLineMoves = await getSuggestedLineForReviewIndex(baselineIndex, 4);
     reviewLineIndex = 0;
     if (!Array.isArray(reviewLineMoves) || !reviewLineMoves.length) {
+        reviewLineForIndex = -1;
         if (originalSnapshot) {
             restoreSnapshotState(originalSnapshot);
         }
@@ -1209,6 +1297,26 @@ async function playBetterLine() {
     if (showBtn) showBtn.textContent = 'Mostrar';
     setHintLabel();
     updateReviewActionCtas(getCurrentReviewEntry());
+    if (reviewIndex > 0 && Array.isArray(reviewTimeline) && reviewTimeline[reviewIndex]) {
+        const currentEntry = reviewTimeline[reviewIndex];
+        const previous = reviewTimeline[reviewIndex - 1] || null;
+        const next = reviewTimeline[reviewIndex + 1] || null;
+        const suggestedMoveText = getSuggestedMoveTextForReviewIndex(reviewIndex, first);
+        const suggestedLineText = getSuggestedLineTextForReviewIndex(reviewIndex, reviewLineMoves);
+        const annotation = buildReviewAnnotation(
+            reviewIndex,
+            currentEntry.lastMove,
+            previous ? previous.lastMove : null,
+            next ? next.lastMove : null,
+            suggestedMoveText,
+            suggestedLineText
+        );
+        currentEntry.annotation = annotation;
+        const commentEl = document.getElementById('reviewComment');
+        if (commentEl) commentEl.textContent = annotation;
+        const commentModal = document.getElementById('reviewCommentModal');
+        if (commentModal) commentModal.textContent = annotation;
+    }
     updateGameMessage('Melhor lance aplicado. Clique em Mostrar para seguir a linha sugerida.');
 }
 
@@ -1233,6 +1341,28 @@ function advanceTurnNoAI() {
     window.currentBoard = board;
 }
 
+function queueReviewEngineTask(task) {
+    const run = reviewEngineTaskQueue.then(task, task);
+    reviewEngineTaskQueue = run.catch(() => {});
+    return run;
+}
+
+function cloneParsedMove(moveLike) {
+    const parsed = parseHistoryMove(moveLike);
+    if (!parsed) return null;
+    return {
+        from: { row: parsed.from.row, col: parsed.from.col },
+        to: { row: parsed.to.row, col: parsed.to.col },
+        promotion: parsed.promotion || null,
+        raw: parsed.raw || moveToUciString(parsed)
+    };
+}
+
+function cloneParsedMoveList(moves) {
+    if (!Array.isArray(moves)) return [];
+    return moves.map(cloneParsedMove).filter(Boolean);
+}
+
 function showReviewPrompt() {
     const modal = document.getElementById('reviewModal');
     if (!modal) return;
@@ -1243,11 +1373,13 @@ function showReviewPrompt() {
     reviewLineMoves = [];
     reviewLineIndex = 0;
     reviewLineExpanded = false;
+    reviewLineForIndex = -1;
     reviewShowBaseline = null;
     reviewRetryBaseline = null;
     reviewRetryAnchorIndex = 0;
     reviewBestMoveCache = new Map();
-    reviewBestMoveCache = new Map();
+    reviewBestLineCache = new Map();
+    reviewAnalysisSession += 1;
     updateReviewActionVisibility();
     setHintLabel();
     const ribbon = document.getElementById('reviewRibbon');
@@ -1341,9 +1473,13 @@ function renderReviewMoveList(activeIndex = reviewIndex) {
     if (!Array.isArray(reviewTimeline) || reviewTimeline.length !== (reviewMoves.length + 1)) {
         if (reviewInitial) buildReviewTimeline();
     }
-    const sanMoves = reviewMoves.map(mv => {
+    const sanMoves = reviewMoves.map((mv, idx) => {
+        const timelineEntry = Array.isArray(reviewTimeline) ? reviewTimeline[idx + 1] : null;
+        if (timelineEntry && timelineEntry.lastMove && timelineEntry.lastMove.sanLike) {
+            return timelineEntry.lastMove.sanLike;
+        }
         const parsed = parseHistoryMove(mv);
-        return parsed ? buildSanLikeFromHistory(parsed) : mv;
+        return parsed ? buildSanLikeFromHistory(parsed, idx) : '';
     });
     const activeMove = Math.max(0, activeIndex);
     const rows = [];
@@ -1387,6 +1523,8 @@ function renderReviewMoveList(activeIndex = reviewIndex) {
 function buildReviewTimeline() {
     reviewTimeline = [];
     reviewBestMoveCache = new Map();
+    reviewBestLineCache = new Map();
+    reviewAnalysisSession += 1;
     if (!reviewInitial) {
         reviewInitial = captureCurrentSnapshot();
     }
@@ -1438,7 +1576,8 @@ function buildReviewTimeline() {
         entry.markerSymbol = classification.symbol;
         entry.markerCategory = classification.category;
         entry.markerClass = classification.markerClass;
-        entry.markerLabel = classification.label;
+        entry.markerLabel = classification.openingName ? `${classification.label}: ${classification.openingName}` : classification.label;
+        entry.openingName = classification.openingName || '';
         entry.requiresSuggestion = !!classification.requiresSuggestion;
         entry.annotation = buildReviewAnnotation(i, entry.lastMove, previous ? previous.lastMove : null, next ? next.lastMove : null);
     }
@@ -1497,6 +1636,15 @@ function coordToAlgebra(row, col) {
 }
 
 function parseHistoryMove(uci) {
+    if (uci && typeof uci === 'object' && uci.from && uci.to) {
+        const base = parseUciMove(uci);
+        if (!base) return null;
+        return {
+            ...base,
+            promotion: uci.promotion || null,
+            raw: typeof uci.raw === 'string' ? uci.raw : null
+        };
+    }
     const base = parseUciMove(uci);
     if (!base) return null;
     return {
@@ -1513,40 +1661,66 @@ function prettyUci(uci) {
     return core + promo;
 }
 
-function buildSanLikeFromHistory(mv) {
-    const tempBoard = reviewInitial && reviewInitial.board ? reviewInitial.board.map(r => r.slice()) : board;
+function moveToUciString(move) {
+    const parsed = parseHistoryMove(move);
+    if (!parsed) return '';
+    const from = coordToAlgebra(parsed.from.row, parsed.from.col);
+    const to = coordToAlgebra(parsed.to.row, parsed.to.col);
+    const promotion = parsed.promotion ? String(parsed.promotion).toLowerCase() : '';
+    return `${from}${to}${promotion}`;
+}
+
+function formatMoveFromSnapshot(snapshot, moveLike) {
+    const mv = parseHistoryMove(moveLike);
+    if (!mv || !snapshot || !Array.isArray(snapshot.board)) {
+        const uciText = moveToUciString(moveLike);
+        return uciText ? prettyUci(uciText) : '';
+    }
+    const tempBoard = snapshot.board.map(row => Array.isArray(row) ? row.slice() : []);
     const piece = tempBoard?.[mv.from.row]?.[mv.from.col];
-    if (!piece) return prettyUci(mv.raw || '');
-    const captured = tempBoard?.[mv.to.row]?.[mv.to.col];
+    if (!piece) {
+        const uciText = mv.raw || moveToUciString(mv);
+        return uciText ? prettyUci(uciText) : '';
+    }
+    let captured = tempBoard?.[mv.to.row]?.[mv.to.col];
+    const isPawn = String(piece).toUpperCase() === 'P';
     const isKing = String(piece).toUpperCase() === 'K';
     const isCastle = isKing && Math.abs(mv.to.col - mv.from.col) === 2;
-    let finalPiece = piece;
-    if (isCastle) {
-        const rookFromCol = mv.to.col > mv.from.col ? 7 : 0;
-        const rookToCol = mv.to.col > mv.from.col ? 5 : 3;
-        const rook = tempBoard[mv.from.row][rookFromCol];
-        tempBoard[mv.from.row][rookFromCol] = undefined;
-        tempBoard[mv.to.row][rookToCol] = rook;
-        tempBoard[mv.to.row][mv.to.col] = piece;
-        tempBoard[mv.from.row][mv.from.col] = undefined;
-    } else {
-        finalPiece = mv.promotion
-            ? (piece === piece.toUpperCase() ? mv.promotion.toUpperCase() : mv.promotion.toLowerCase())
-            : piece;
-        tempBoard[mv.to.row][mv.to.col] = finalPiece;
-        tempBoard[mv.from.row][mv.from.col] = undefined;
+    const ep = snapshot.enPassantTarget || null;
+    const isEnPassant = !!(isPawn && mv.from.col !== mv.to.col && !captured && ep && ep.row === mv.to.row && ep.col === mv.to.col);
+    if (isEnPassant) {
+        const capRow = piece === 'P' ? mv.to.row + 1 : mv.to.row - 1;
+        captured = tempBoard?.[capRow]?.[mv.to.col];
     }
-    return buildSanLike(piece, mv, captured, isCastle, false, finalPiece);
+    const finalPiece = mv.promotion
+        ? (piece === piece.toUpperCase() ? mv.promotion.toUpperCase() : mv.promotion.toLowerCase())
+        : piece;
+    return buildSanLike(piece, mv, captured, isCastle, isEnPassant, finalPiece);
+}
+
+function buildSanLikeFromHistory(mv, moveIndex = 0) {
+    const snapshot = Array.isArray(reviewTimeline) && reviewTimeline[moveIndex] && reviewTimeline[moveIndex].snapshot
+        ? reviewTimeline[moveIndex].snapshot
+        : reviewInitial;
+    return formatMoveFromSnapshot(snapshot, mv);
 }
 
 function describeSequence(startIdx, depth = 3) {
-    if (!Array.isArray(reviewMoves) || !reviewMoves.length) return '...';
+    if (!Array.isArray(reviewMoves) || !reviewMoves.length) return '';
     const slice = reviewMoves.slice(startIdx, startIdx + depth);
-    if (!slice.length) return '...';
-    return slice.map(mv => {
+    if (!slice.length) return '';
+    return slice.map((mv, offset) => {
+        const moveIndex = startIdx + offset;
+        if (Array.isArray(reviewTimeline) && typeof mv === 'string') {
+            const entry = reviewTimeline[moveIndex + 1];
+            if (entry && entry.lastMove && entry.lastMove.sanLike) {
+                return entry.lastMove.sanLike;
+            }
+        }
         const obj = parseHistoryMove(mv);
-        const parsed = obj ? buildSanLikeFromHistory(obj) : mv;
-        return parsed;
+        if (!obj) return '';
+        const snapshot = reviewShowBaseline || bestBaseline || (reviewInitial ? cloneSnapshotState(reviewInitial) : null);
+        return snapshot ? formatMoveFromSnapshot(snapshot, obj) : prettyUci(moveToUciString(obj));
     }).join(', ');
 }
 
@@ -1740,35 +1914,73 @@ const REVIEW_MARKERS = {
     neutral: { symbol: '', label: '', markerClass: 'marker-neutral', requiresSuggestion: false }
 };
 
+const BOOK_OPENINGS = [
+    { name: 'Defesa Siciliana', moves: ['e2e4', 'c7c5'] },
+    { name: 'Defesa Francesa', moves: ['e2e4', 'e7e6'] },
+    { name: 'Defesa Caro-Kann', moves: ['e2e4', 'c7c6'] },
+    { name: 'Gambito do Rei', moves: ['e2e4', 'e7e5', 'f2f4'] },
+    { name: 'Ruy Lopez', moves: ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1b5'] },
+    { name: 'Abertura Italiana', moves: ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1c4'] },
+    { name: 'Gambito da Rainha', moves: ['d2d4', 'd7d5', 'c2c4'] },
+    { name: 'Defesa Eslava', moves: ['d2d4', 'd7d5', 'c2c4', 'c7c6'] },
+    { name: 'Sistema London', moves: ['d2d4', 'd7d5', 'c1f4'] },
+    { name: 'Sistema London', moves: ['d2d4', 'g8f6', 'c1f4'] }
+];
+
 function getReviewMarker(key) {
     return REVIEW_MARKERS[key] || REVIEW_MARKERS.neutral;
 }
 
+function getOpeningInfoForMoveIndex(moveIndex) {
+    if (!Number.isFinite(moveIndex) || moveIndex <= 0 || !Array.isArray(reviewMoves) || !reviewMoves.length) {
+        return null;
+    }
+    const playedMoves = reviewMoves.slice(0, moveIndex).map(moveToUciString).filter(Boolean);
+    if (!playedMoves.length) return null;
+    let bestMatch = null;
+    for (const opening of BOOK_OPENINGS) {
+        if (!opening || !Array.isArray(opening.moves)) continue;
+        if (playedMoves.length > opening.moves.length) continue;
+        let matches = true;
+        for (let i = 0; i < playedMoves.length; i++) {
+            if (opening.moves[i] !== playedMoves[i]) {
+                matches = false;
+                break;
+            }
+        }
+        if (matches && (!bestMatch || opening.moves.length > bestMatch.moves.length)) {
+            bestMatch = opening;
+        }
+    }
+    return bestMatch ? { name: bestMatch.name, depth: bestMatch.moves.length } : null;
+}
+
 function classifyReviewMove(lastMove, nextMove, moveIndex = 0) {
-    const wrap = (key) => {
+    const wrap = (key, extra = {}) => {
         const marker = getReviewMarker(key);
         return {
             symbol: marker.symbol,
             label: marker.label,
             markerClass: marker.markerClass,
             category: key,
-            requiresSuggestion: !!marker.requiresSuggestion
+            requiresSuggestion: !!marker.requiresSuggestion,
+            openingName: '',
+            ...extra
         };
     };
 
     if (!lastMove) return wrap('neutral');
 
     const materialLoss = Number(lastMove.allowedMaterialLoss || 0);
-    const sanLike = String(lastMove.sanLike || '');
     const moveImpact = Number(lastMove.impactScore || 0);
-    const isOpeningBookMove = moveIndex <= 12 && !/[x+#=]/.test(sanLike);
+    const openingInfo = getOpeningInfoForMoveIndex(moveIndex);
 
     if (lastMove.isCheckmate) return wrap('brilliant');
     if (lastMove.allowedMate && nextMove && nextMove.isCheckmate) return wrap('blunder');
     if (materialLoss >= 5) return wrap('blunder');
     if (materialLoss >= 3) return wrap('error');
     if (materialLoss > 0) return wrap('missed');
-    if (isOpeningBookMove) return wrap('book');
+    if (openingInfo) return wrap('book', { openingName: openingInfo.name });
     if (moveImpact >= 8) return wrap('brilliant');
     if (moveImpact >= 5) return wrap('excellent');
     if (moveImpact >= 3) return wrap('best');
@@ -1838,80 +2050,137 @@ function updateReviewActionCtas(entry = null) {
 
 async function getSuggestedMoveForReviewIndex(index) {
     if (!Number.isFinite(index) || index <= 0) return null;
+    const sessionId = reviewAnalysisSession;
+    if (reviewBestLineCache instanceof Map && reviewBestLineCache.has(index)) {
+        const cachedLine = reviewBestLineCache.get(index);
+        const resolvedLine = await Promise.resolve(cachedLine);
+        const firstLineMove = Array.isArray(resolvedLine) && resolvedLine[0] ? cloneParsedMove(resolvedLine[0]) : null;
+        if (firstLineMove) {
+            if (reviewBestMoveCache instanceof Map) {
+                reviewBestMoveCache.set(index, cloneParsedMove(firstLineMove));
+            }
+            return firstLineMove;
+        }
+    }
     if (reviewBestMoveCache instanceof Map && reviewBestMoveCache.has(index)) {
-        return reviewBestMoveCache.get(index);
+        const cached = reviewBestMoveCache.get(index);
+        const resolved = await Promise.resolve(cached);
+        return cloneParsedMove(resolved);
     }
     const before = reviewTimeline[index - 1];
     if (!before || !before.snapshot) return null;
-    const restore = captureCurrentSnapshot();
-    let best = null;
-    try {
-        restoreSnapshotState(cloneSnapshotState(before.snapshot), { skipRender: true, skipMessages: true });
-        best = await getBestMoveFromEngine(true);
-    } catch (_) {
-        best = null;
-    } finally {
-        restoreSnapshotState(restore, { skipRender: true, skipMessages: true });
+    const pending = queueReviewEngineTask(async () => {
+        const restore = captureCurrentSnapshot();
+        let best = null;
+        try {
+            restoreSnapshotState(cloneSnapshotState(before.snapshot), { skipRender: true, skipMessages: true });
+            best = await getBestMoveFromEngine(true);
+        } catch (_) {
+            best = null;
+        } finally {
+            restoreSnapshotState(restore, { skipRender: true, skipMessages: true });
+        }
+        return cloneParsedMove(best);
+    });
+    if (sessionId === reviewAnalysisSession && reviewBestMoveCache instanceof Map) {
+        reviewBestMoveCache.set(index, pending);
     }
-    if (reviewBestMoveCache instanceof Map) {
-        reviewBestMoveCache.set(index, best || null);
+    const resolved = await pending;
+    if (sessionId === reviewAnalysisSession && reviewBestMoveCache instanceof Map) {
+        reviewBestMoveCache.set(index, cloneParsedMove(resolved));
     }
-    return best || null;
+    return cloneParsedMove(resolved);
 }
 
 async function updateReviewGuidance(entry, idx) {
     resetHintHighlights();
     removeHintArrow();
     clearReviewMoveBadges();
-    if (!entry) return;
+    if (!entry) return null;
     drawReviewMoveBadge(entry);
-    if (!entry.requiresSuggestion || bestPreviewActive || reviewRetryMode) return;
+    if (!entry.requiresSuggestion || bestPreviewActive || reviewRetryMode) return null;
     const suggestion = await getSuggestedMoveForReviewIndex(idx);
-    if (idx !== reviewIndex) return; // evita aplicar seta atrasada
+    if (idx !== reviewIndex) return null; // evita aplicar seta atrasada
     if (suggestion) {
         hintHighlights = [suggestion];
         applyHintHighlights();
         drawHintArrow(suggestion);
     }
+    return suggestion || null;
 }
 
-function buildReviewAnnotation(idx, lastMove, previousMove, nextMove) {
-    if (!lastMove) return 'Início da partida. Use Próximo para avançar.';
+function getSuggestedMoveTextForReviewIndex(index, suggestion) {
+    if (!suggestion || !Number.isFinite(index) || index <= 0) return '';
+    const before = Array.isArray(reviewTimeline) ? reviewTimeline[index - 1] : null;
+    const snapshot = before && before.snapshot ? before.snapshot : reviewInitial;
+    return formatMoveFromSnapshot(snapshot, suggestion);
+}
+
+function getSuggestedLineTextForReviewIndex(index, moves, maxPlies = 4) {
+    if (!Array.isArray(moves) || !moves.length || !Number.isFinite(index) || index <= 0) return '';
+    const before = Array.isArray(reviewTimeline) ? reviewTimeline[index - 1] : null;
+    if (!before || !before.snapshot) return '';
+    const restore = captureCurrentSnapshot();
+    const originalMoves = reviewMoves;
+    const sanitizedMoves = moves.slice(0, maxPlies).map(parseHistoryMove).filter(Boolean);
+    if (!sanitizedMoves.length) return '';
+    const sanMoves = [];
+    try {
+        restoreSnapshotState(cloneSnapshotState(before.snapshot), { skipRender: true, skipMessages: true });
+        reviewMoves = sanitizedMoves;
+        for (let i = 0; i < sanitizedMoves.length; i++) {
+            const applied = applyReviewMoveInstant(sanitizedMoves[i], i);
+            if (applied && applied.sanLike) {
+                sanMoves.push(`${applied.sanLike}${applied.isCheckmate ? '#' : ''}`);
+            }
+        }
+    } catch (_) {
+        return '';
+    } finally {
+        reviewMoves = originalMoves;
+        restoreSnapshotState(restore, { skipRender: true, skipMessages: true });
+    }
+    return sanMoves.join(', ');
+}
+
+function buildReviewAnnotation(idx, lastMove, previousMove, nextMove, suggestedMoveText = '', suggestedLineText = '') {
+    if (!lastMove) return '';
     setReviewActionsEnabled(true);
     const classification = classifyReviewMove(lastMove, nextMove, idx);
     const moveText = lastMove.sanLike ? `${lastMove.sanLike}${lastMove.isCheckmate ? '#' : ''}` : '';
     const symbol = classification.symbol || '';
-    const label = classification.label || 'Lance';
-    const seqText = lastMove.sequence && lastMove.sequence !== '...' ? ` Continuação da partida: ${lastMove.sequence}.` : '';
-    const extraHint = classification.requiresSuggestion ? ' Use "Melhor" para ver uma opção superior.' : '';
-
-    if (lastMove.isCheckmate) {
-        const prevText = previousMove && previousMove.color && previousMove.sanLike
-            ? ` O lance anterior das ${previousMove.color} (${previousMove.sanLike}) foi uma gafe que permitiu o mate.`
-            : '';
-        return `${symbol} ${lastMove.color}: ${moveText}. ${label}. Xeque-mate!${prevText}`;
-    }
-    if (lastMove.allowedMate && nextMove && nextMove.isCheckmate) {
-        const winnerName = nextMove.color ? `das ${nextMove.color}` : 'do adversário';
-        return `${symbol} ${lastMove.color}: ${moveText}. ${label}: permitiu xeque-mate imediato ${winnerName}.${extraHint}`;
-    }
-    if (lastMove.allowedMaterialLoss >= 3) {
-        const severityText = classification.category === 'blunder'
-            ? 'Erro grave: entregou material.'
-            : 'Erro: perdeu material.';
-        const lossDetail = formatLossDetails(lastMove.allowedMaterialLoss || 0, lastMove.lostPieces);
-        return `${symbol} ${lastMove.color}: ${moveText}. ${label}. ${severityText}${lossDetail}${extraHint}${seqText}`;
-    }
     if (classification.category === 'book') {
-        return `${symbol} ${lastMove.color}: ${moveText}. ${label}: segue teoria de abertura.${seqText}`;
+        const openingName = classification.openingName || 'Abertura de livro';
+        return `${symbol} ${lastMove.color}: ${moveText}. Livro: ${openingName}.`;
     }
-    if (classification.category === 'missed') {
-        return `${symbol} ${lastMove.color}: ${moveText}. ${label}: havia continuação mais forte.${extraHint}${seqText}`;
+    if (classification.category === 'blunder') {
+        const punishment = nextMove && nextMove.sanLike
+            ? `${nextMove.sanLike}${nextMove.isCheckmate ? ' !! xeque-mate' : ''}`
+            : 'uma continuacao forte do adversario';
+        const lineHint = suggestedLineText ? ` Sequencia sugerida: ${suggestedLineText}.` : '';
+        const bestHint = suggestedMoveText
+            ? ` Melhor e ${suggestedMoveText} (clique em Melhor para ver a jogada).`
+            : ' Clique em Melhor para ver a jogada.';
+        return `${symbol} ${lastMove.color}: ${moveText}. Gafe: permitiu ${punishment}.${bestHint}${lineHint}`;
     }
-    if (classification.category === 'inaccuracy') {
-        return `${symbol} ${lastMove.color}: ${moveText}. ${label}.${extraHint}${seqText}`;
+    if (classification.requiresSuggestion) {
+        const qualityName = classification.label || 'Ruim';
+        const lineHint = suggestedLineText ? ` Sequencia sugerida: ${suggestedLineText}.` : '';
+        const bestHint = suggestedMoveText
+            ? ` Melhor e ${suggestedMoveText} (clique em Melhor para ver a jogada).`
+            : ' Clique em Melhor para ver a jogada.';
+        return `${symbol} ${lastMove.color}: ${moveText}. ${qualityName}.${bestHint}${lineHint}`;
     }
-    return `${symbol} ${lastMove.color}: ${moveText}. ${label}.${seqText}`;
+    if (classification.category === 'brilliant') {
+        if (lastMove.isCheckmate) {
+            return `${symbol} ${lastMove.color}: ${moveText}. Brilhante: xeque-mate imediato.`;
+        }
+        return `${symbol} ${lastMove.color}: ${moveText}. Brilhante.`;
+    }
+    if (classification.category === 'excellent' || classification.category === 'excellentThumb') {
+        return `${symbol} ${lastMove.color}: ${moveText}. Excelente.`;
+    }
+    return '';
 }
 
 async function showReviewPosition(idx, withAnimation = false) {
@@ -1965,14 +2234,29 @@ async function showReviewPosition(idx, withAnimation = false) {
     if (status && target) {
         status.textContent = target.statusLabel || (clamped === 0 ? 'Início da partida' : `Lance ${clamped} de ${reviewMoves.length}`);
     }
-    const annotation = target ? target.annotation : '';
+    renderReviewMoveList(reviewIndex);
+    updateReviewActionCtas(target);
+    const next = clamped < reviewTimeline.length - 1 ? reviewTimeline[clamped + 1] : null;
+    const suggestion = await updateReviewGuidance(target, clamped);
+    const suggestedMoveText = suggestion ? getSuggestedMoveTextForReviewIndex(clamped, suggestion) : '';
+    const suggestedLineText = (clamped === reviewLineForIndex && Array.isArray(reviewLineMoves) && reviewLineMoves.length)
+        ? getSuggestedLineTextForReviewIndex(clamped, reviewLineMoves)
+        : '';
+    const annotation = target
+        ? buildReviewAnnotation(
+            clamped,
+            target.lastMove,
+            previous ? previous.lastMove : null,
+            next ? next.lastMove : null,
+            suggestedMoveText,
+            suggestedLineText
+        )
+        : '';
+    if (target) target.annotation = annotation;
     const commentEl = document.getElementById('reviewComment');
     if (commentEl) commentEl.textContent = annotation;
     const commentModal = document.getElementById('reviewCommentModal');
     if (commentModal) commentModal.textContent = annotation;
-    renderReviewMoveList(reviewIndex);
-    updateReviewActionCtas(target);
-    await updateReviewGuidance(target, clamped);
 }
 
 function enterReviewMode() {
@@ -1989,11 +2273,14 @@ function enterReviewMode() {
     reviewLineMoves = [];
     reviewLineIndex = 0;
     reviewLineExpanded = false;
+    reviewLineForIndex = -1;
     reviewShowBaseline = null;
     reviewShowDefaultLabel = true;
     reviewMoves = window.moveHistory.slice();
     reviewIndex = 0;
     reviewBestMoveCache = new Map();
+    reviewBestLineCache = new Map();
+    reviewAnalysisSession += 1;
     reviewRetryBaseline = null;
     reviewRetryAnchorIndex = 0;
     resetHintHighlights();
@@ -2036,9 +2323,11 @@ function exitReviewMode() {
     reviewLineMoves = [];
     reviewLineIndex = 0;
     reviewLineExpanded = false;
+    reviewLineForIndex = -1;
     reviewShowBaseline = null;
     reviewRetryBaseline = null;
     reviewRetryAnchorIndex = 0;
+    reviewAnalysisSession += 1;
     if (reviewBaseline) {
         restoreSnapshotState({
             ...reviewBaseline,
@@ -2240,6 +2529,7 @@ function exitBestLineDemo() {
     }
     bestPreviewActive = false;
     reviewLineExpanded = false;
+    reviewLineForIndex = -1;
     const entry = Array.isArray(reviewTimeline) ? reviewTimeline[Math.max(0, Math.min(reviewIndex, reviewTimeline.length - 1))] : null;
     if (entry && entry.snapshot) {
         restoreSnapshotState(cloneSnapshotState(entry.snapshot));

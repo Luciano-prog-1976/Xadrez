@@ -17,12 +17,14 @@
  */
 
 (function() {
-    // Referência para o Web Worker do Stockfish.  Inicializamos
-    // sob demanda na primeira vez que `getBestMoveFromStockfish()` é
-    // chamado.  Usamos importScripts dentro do worker para carregar
-    // o motor a partir de uma CDN.  O URL precisa ser acessível via
-    // CORS; recomendamos usar a versão hospedada no cdnjs.
+    // Reaproveitamos um único worker para todas as consultas ao motor.
+    // Isso evita recriar a engine em toda dica/revisão, reduzindo a
+    // latência e a quantidade de mensagens repetidas no console.
     let stockfishWorker = null;
+    let stockfishReadyPromise = null;
+    let stockfishQueue = Promise.resolve();
+    const stockfishAnalysisCache = new Map();
+    const STOCKFISH_CACHE_LIMIT = 96;
 
     /**
      * Inicializa o Web Worker para o motor Stockfish, se ainda não
@@ -35,13 +37,141 @@
         // Isso evita erros de CORS ao tentar carregar scripts remotos em contextos
         // http://localhost ou file://.  Certifique‑se de que stockfish.js e
         // stockfish.wasm estejam no mesmo diretório do projeto.
-        if (stockfishWorker) return;
+        if (stockfishWorker) return stockfishWorker;
         try {
             stockfishWorker = new Worker('stockfish.js');
         } catch (e) {
             console.error('Erro ao inicializar o Web Worker do Stockfish:', e);
             stockfishWorker = null;
         }
+        return stockfishWorker;
+    }
+
+    function cloneAnalysisValue(value) {
+        if (Array.isArray(value)) return value.slice();
+        return value;
+    }
+
+    function getCachedAnalysis(cacheKey) {
+        if (!cacheKey || !stockfishAnalysisCache.has(cacheKey)) return null;
+        const cached = stockfishAnalysisCache.get(cacheKey);
+        stockfishAnalysisCache.delete(cacheKey);
+        stockfishAnalysisCache.set(cacheKey, cached);
+        return cloneAnalysisValue(cached);
+    }
+
+    function setCachedAnalysis(cacheKey, value) {
+        if (!cacheKey) return;
+        stockfishAnalysisCache.delete(cacheKey);
+        stockfishAnalysisCache.set(cacheKey, cloneAnalysisValue(value));
+        while (stockfishAnalysisCache.size > STOCKFISH_CACHE_LIMIT) {
+            const oldestKey = stockfishAnalysisCache.keys().next().value;
+            if (typeof oldestKey === 'undefined') break;
+            stockfishAnalysisCache.delete(oldestKey);
+        }
+    }
+
+    function queueStockfishTask(task) {
+        const run = stockfishQueue.then(task, task);
+        stockfishQueue = run.catch(() => {});
+        return run;
+    }
+
+    function ensureStockfishReady() {
+        const worker = initStockfish();
+        if (!worker) return Promise.resolve(false);
+        if (stockfishReadyPromise) return stockfishReadyPromise;
+
+        stockfishReadyPromise = new Promise((resolve) => {
+            let settled = false;
+            const finish = (ok) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                worker.onmessage = null;
+                resolve(ok);
+            };
+            const timer = setTimeout(() => finish(true), 1200);
+            worker.onmessage = function(event) {
+                const line = event.data;
+                if (typeof line === 'string' && line.startsWith('uciok')) {
+                    finish(true);
+                }
+            };
+            worker.postMessage('uci');
+        });
+
+        return stockfishReadyPromise;
+    }
+
+    function buildAnalysisCacheKey(kind, positionCmd, extras = {}) {
+        return JSON.stringify({
+            kind,
+            position: positionCmd,
+            extras
+        });
+    }
+
+    function runStockfishAnalysis({
+        cacheKey = '',
+        positionCmd = buildPositionCommand(),
+        multiPV = 1,
+        moveTime = 0,
+        depth = getSearchDepth(),
+        timeoutMs = 5000,
+        fallbackValue = [],
+        createCollector
+    }) {
+        const cached = getCachedAnalysis(cacheKey);
+        if (cached !== null) {
+            return Promise.resolve(cached);
+        }
+
+        return queueStockfishTask(async () => {
+            const worker = initStockfish();
+            if (!worker) {
+                return cloneAnalysisValue(fallbackValue);
+            }
+            await ensureStockfishReady();
+
+            return new Promise((resolve) => {
+                const collector = createCollector();
+                let settled = false;
+                let stopTimer = null;
+                let forceFinishTimer = null;
+
+                const finish = () => {
+                    if (settled) return;
+                    settled = true;
+                    clearTimeout(stopTimer);
+                    clearTimeout(forceFinishTimer);
+                    worker.onmessage = null;
+                    const result = cloneAnalysisValue(collector.getResult());
+                    setCachedAnalysis(cacheKey, result);
+                    resolve(result);
+                };
+
+                worker.onmessage = function(event) {
+                    const line = event.data;
+                    if (typeof line !== 'string') return;
+                    if (collector.onLine(line)) {
+                        finish();
+                    }
+                };
+
+                worker.postMessage('ucinewgame');
+                worker.postMessage('setoption name MultiPV value ' + Math.max(1, multiPV));
+                worker.postMessage(positionCmd);
+                worker.postMessage(moveTime > 0 ? 'go movetime ' + moveTime : 'go depth ' + depth);
+
+                stopTimer = setTimeout(() => {
+                    try {
+                        worker.postMessage('stop');
+                    } catch (_) {}
+                    forceFinishTimer = setTimeout(finish, 150);
+                }, timeoutMs);
+            });
+        });
     }
 
     /**
@@ -107,33 +237,43 @@
      * @returns {Promise<string>} promessa que resolve com o bestmove.
      */
     function getBestMoveFromStockfish() {
-        return new Promise((resolve) => {
-            initStockfish();
-            const positionCmd = buildPositionCommand();
-            const depth = getSearchDepth();
-            let bestMove = null;
-            // Define manipulador de mensagens
-            stockfishWorker.onmessage = function(event) {
-                const line = event.data;
-                if (typeof line !== 'string') return;
-                // A engine emite várias linhas; procuramos por "bestmove"
-                if (line.startsWith('bestmove')) {
-                    const parts = line.split(' ');
-                    bestMove = parts[1];
-                    resolve(bestMove);
-                }
-            };
-            // Envia comandos UCI para inicialização e cálculo
-            stockfishWorker.postMessage('uci');
-            stockfishWorker.postMessage('ucinewgame');
-            stockfishWorker.postMessage(positionCmd);
-            stockfishWorker.postMessage('go depth ' + depth);
-            // Em caso de falha ou timeout, resolvemos com movimento nulo após 5 segundos
-            setTimeout(() => {
-                if (!bestMove) {
-                    resolve('0000');
-                }
-            }, 5000);
+        const positionCmd = buildPositionCommand();
+        const depth = getSearchDepth();
+        const cacheKey = buildAnalysisCacheKey('bestmove', positionCmd, { depth });
+        return runStockfishAnalysis({
+            cacheKey,
+            positionCmd,
+            depth,
+            timeoutMs: 5000,
+            fallbackValue: '0000',
+            createCollector() {
+                let bestMove = '0000';
+                let pvMove = '0000';
+                return {
+                    onLine(line) {
+                        if (line.startsWith('info')) {
+                            const tokens = line.split(' ');
+                            const pvIdx = tokens.indexOf('pv');
+                            if (pvIdx !== -1 && pvIdx + 1 < tokens.length) {
+                                const move = tokens[pvIdx + 1];
+                                if (/^[a-h][1-8][a-h][1-8][qrbn]?$/i.test(move)) {
+                                    pvMove = move;
+                                }
+                            }
+                            return false;
+                        }
+                        if (line.startsWith('bestmove')) {
+                            const parts = line.split(' ');
+                            bestMove = parts[1] || pvMove || '0000';
+                            return true;
+                        }
+                        return false;
+                    },
+                    getResult() {
+                        return bestMove !== '0000' ? bestMove : (pvMove || '0000');
+                    }
+                };
+            }
         });
     }
 
@@ -205,83 +345,97 @@
      * @returns {Promise<string[]>} Uma promessa que resolve com um array de lances
      */
     function getHintMovesFromStockfish(numHints = 3) {
-        return new Promise((resolve) => {
-            // Inicializa um worker temporário para a consulta de dicas
-            let hintWorker;
-            try {
-                hintWorker = new Worker('stockfish.js');
-            } catch (e) {
-                console.error('Erro ao inicializar worker de dicas:', e);
-                resolve([]);
-                return;
-            }
-            // Acumula lances por índice multipv
-            const movesMap = new Map();
-            // Comando para a posição atual
-            const positionCmd = buildPositionCommand();
-            const depth = getSearchDepth();
-            // Define manipulador
-            hintWorker.onmessage = function(event) {
-                const line = event.data;
-                if (typeof line !== 'string') return;
-                if (line.startsWith('info')) {
-                    // Procura por linhas com campo multipv e pv
-                    // Exemplo: "info depth 12 multipv 2 score cp 23 ... pv e2e4 e7e5 g1f3"
-                    const tokens = line.split(' ');
-                    const mpvIdx = tokens.indexOf('multipv');
-                    const pvIdx = tokens.indexOf('pv');
-                    if (mpvIdx !== -1 && pvIdx !== -1 && mpvIdx + 1 < tokens.length && pvIdx + 1 < tokens.length) {
-                        const mpv = parseInt(tokens[mpvIdx + 1]);
-                        const move = tokens[pvIdx + 1];
-                        if (mpv && move && !movesMap.has(mpv)) {
-                            movesMap.set(mpv, move);
+        const positionCmd = buildPositionCommand();
+        const depth = getSearchDepth();
+        const cacheKey = buildAnalysisCacheKey('hints', positionCmd, { depth, numHints });
+        return runStockfishAnalysis({
+            cacheKey,
+            positionCmd,
+            depth,
+            multiPV: numHints,
+            timeoutMs: 8000,
+            fallbackValue: [],
+            createCollector() {
+                const movesMap = new Map();
+                let bestMove = '';
+                return {
+                    onLine(line) {
+                        if (line.startsWith('info')) {
+                            const tokens = line.split(' ');
+                            const mpvIdx = tokens.indexOf('multipv');
+                            const pvIdx = tokens.indexOf('pv');
+                            if (mpvIdx !== -1 && pvIdx !== -1 && mpvIdx + 1 < tokens.length && pvIdx + 1 < tokens.length) {
+                                const mpv = parseInt(tokens[mpvIdx + 1], 10);
+                                const move = tokens[pvIdx + 1];
+                                if (mpv && /^[a-h][1-8][a-h][1-8][qrbn]?$/i.test(move)) {
+                                    movesMap.set(mpv, move);
+                                }
+                            }
+                            return false;
                         }
+                        if (line.startsWith('bestmove')) {
+                            const parts = line.split(' ');
+                            bestMove = parts[1] || '';
+                            return true;
+                        }
+                        return false;
+                    },
+                    getResult() {
+                        const result = [];
+                        const keys = Array.from(movesMap.keys()).sort((a, b) => a - b);
+                        for (const key of keys) {
+                            if (result.length >= numHints) break;
+                            const move = movesMap.get(key);
+                            if (move && result.indexOf(move) === -1) {
+                                result.push(move);
+                            }
+                        }
+                        if (bestMove && result.indexOf(bestMove) === -1) {
+                            result.unshift(bestMove);
+                        }
+                        return result.slice(0, numHints);
                     }
-                } else if (line.startsWith('bestmove')) {
-                    const result = [];
-                    // Ordena as chaves para montar em ordem de PV
-                    const keys = Array.from(movesMap.keys()).sort((a, b) => a - b);
-                    for (const k of keys) {
-                        if (result.length >= numHints) break;
-                        const mv = movesMap.get(k);
-                        if (mv) result.push(mv);
+                };
+            }
+        });
+    }
+
+    function getPrincipalVariationFromStockfish(maxPlies = 4, moveTime = 900) {
+        const positionCmd = buildPositionCommand();
+        const depth = getSearchDepth();
+        const cacheKey = buildAnalysisCacheKey('pv', positionCmd, { depth, maxPlies, moveTime });
+        return runStockfishAnalysis({
+            cacheKey,
+            positionCmd,
+            depth,
+            multiPV: 1,
+            moveTime,
+            timeoutMs: Math.max(1600, moveTime + 500),
+            fallbackValue: [],
+            createCollector() {
+                let pvMoves = [];
+                return {
+                    onLine(line) {
+                        if (line.startsWith('info')) {
+                            const tokens = line.split(' ');
+                            const mpvIdx = tokens.indexOf('multipv');
+                            if (mpvIdx !== -1 && tokens[mpvIdx + 1] !== '1') return false;
+                            const pvIdx = tokens.indexOf('pv');
+                            if (pvIdx !== -1 && pvIdx + 1 < tokens.length) {
+                                pvMoves = tokens
+                                    .slice(pvIdx + 1)
+                                    .filter(token => /^[a-h][1-8][a-h][1-8][qrbn]?$/i.test(token))
+                                    .slice(0, maxPlies);
+                            }
+                            return false;
+                        }
+                        return line.startsWith('bestmove');
+                    },
+                    getResult() {
+                        return pvMoves.slice(0, maxPlies);
                     }
-                    // Garante que o melhor lance esteja na lista
-                    const parts = line.split(' ');
-                    const best = parts[1];
-                    if (best && result.indexOf(best) === -1) {
-                        result.unshift(best);
-                    }
-                    while (result.length > numHints) result.pop();
-                    // Encerra o worker e retorna
-                    hintWorker.terminate();
-                    resolve(result);
-                }
-            };
-            // Envia comandos UCI para inicialização
-            hintWorker.postMessage('uci');
-            hintWorker.postMessage('ucinewgame');
-            // Define o número de variações principais a considerar
-            hintWorker.postMessage('setoption name MultiPV value ' + numHints);
-            hintWorker.postMessage(positionCmd);
-            hintWorker.postMessage('go depth ' + depth);
-            // Timeout de segurança
-            setTimeout(() => {
-                hintWorker.terminate();
-                // Se não encontrou nada, retorna vazio
-                if (movesMap.size === 0) {
-                    resolve([]);
-                } else {
-                    const keys = Array.from(movesMap.keys()).sort((a, b) => a - b);
-                    const res = [];
-                    for (const k of keys) {
-                        if (res.length >= numHints) break;
-                        const mv = movesMap.get(k);
-                        if (mv) res.push(mv);
-                    }
-                    resolve(res);
-                }
-            }, 8000);
+                };
+            }
         });
     }
 
@@ -458,6 +612,8 @@
         // Também exponha a função de dicas para permitir que o jogo mostre
         // sugestões de movimentos sem executá-los.  Esta função retorna
         // uma promessa que resolve com um array de lances em notação UCI.
+        window.getBestMoveFromStockfish = getBestMoveFromStockfish;
         window.getHintMovesFromStockfish = getHintMovesFromStockfish;
+        window.getPrincipalVariationFromStockfish = getPrincipalVariationFromStockfish;
     }
 })();
