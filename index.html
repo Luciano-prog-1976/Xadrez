@@ -28,6 +28,7 @@
                     <button id="undoButton">Voltar</button>
                     <button id="nextButton">Próximo</button>
                     <button id="hintButton">Dica</button>
+                    <button id="flipBoardButton" class="hidden" type="button" aria-pressed="false" title="Inverter tabuleiro">Inverter</button>
                 </div>
                 <div id="reviewActions" class="review-actions hidden">
                     <button id="showButton" class="ghost-btn">Mostrar</button>
@@ -97,6 +98,17 @@
             </div>
 
             <div class="setup-step" data-step="color">
+                <h2>Modo de jogo</h2>
+                <div class="options-list horizontal">
+                    <label>
+                        <input type="radio" id="modeAI" name="gameMode" value="ai" checked>
+                        <span>Contra IA</span>
+                    </label>
+                    <label>
+                        <input type="radio" id="modeLocal" name="gameMode" value="local">
+                        <span>Local (2 jogadores)</span>
+                    </label>
+                </div>
                 <h2>Escolha sua cor</h2>
                 <div class="options-list horizontal">
                     <label>
@@ -108,6 +120,7 @@
                         <span>Pretas</span>
                     </label>
                 </div>
+                <p class="setup-note">Se selecionar Local, ambos jogam no mesmo dispositivo.</p>
                 <div class="setup-actions">
                     <button id="setupBackBtn" class="ghost-btn">Voltar</button>
                     <button id="setupStartBtn" class="primary-btn">Começar</button>
@@ -173,11 +186,12 @@
                     alert('Selecione a cor com a qual deseja jogar.');
                     return;
                 }
+                const selectedMode = document.querySelector('input[name="gameMode"]:checked');
                 if (typeof window.updatePlayerColors === 'function') {
                     window.updatePlayerColors(selectedColor.value);
                 }
                 if (typeof window.startNewGame === 'function') {
-                    window.startNewGame(selectedColor.value);
+                    window.startNewGame(selectedColor.value, selectedMode ? selectedMode.value : 'ai');
                 }
                 setupModal.classList.add('hidden');
                 if (gameArea) gameArea.classList.remove('hidden');
@@ -201,6 +215,5 @@
     
 </body>
 </html>
-
 
 

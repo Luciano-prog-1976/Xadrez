@@ -48,9 +48,12 @@ let reviewRetryAnchorIndex = 0;
 let reviewLineForIndex = -1;
 let reviewEngineTaskQueue = Promise.resolve();
 let reviewAnalysisSession = 0;
+let reviewLinePlaybackSnapshot = null;
 
 // Duração da animação na linha "Melhor" (ms)
 const BEST_LINE_ANIMATION_DURATION = 240;
+// Duração para rebobinar o lance atual antes da linha "Melhor" (ms)
+const BEST_LINE_REWIND_DURATION = 220;
 
 // Rating da IA (define aproximadamente o nível de força)
 // O valor inicial corresponde ao rating 1000.  Este valor será
@@ -67,9 +70,34 @@ if (typeof window !== 'undefined') {
 
 let humanColor = 'white';
 let aiColor = 'black';
+let localMode = false;
+let localBoardFlipped = false;
 if (typeof window !== 'undefined') {
     window.humanColor = humanColor;
     window.aiColor = aiColor;
+    window.localMode = localMode;
+    window.localBoardFlipped = localBoardFlipped;
+}
+
+function setGameMode(mode) {
+    localMode = mode === 'local';
+    if (typeof window !== 'undefined') {
+        window.localMode = localMode;
+    }
+    updateBoardFlipButton();
+}
+
+function isBoardFlipped() {
+    return localMode ? localBoardFlipped : humanColor === 'black';
+}
+
+function updateBoardFlipButton() {
+    if (typeof document === 'undefined') return;
+    const flipButton = document.getElementById('flipBoardButton');
+    if (!flipButton) return;
+    flipButton.classList.toggle('hidden', !localMode);
+    flipButton.setAttribute('aria-pressed', String(isBoardFlipped()));
+    flipButton.title = isBoardFlipped() ? 'Voltar tabuleiro' : 'Inverter tabuleiro';
 }
 
 // variáveis de roque
@@ -79,6 +107,7 @@ let blackHasCastled = false;
 let __animando = false; // bloqueia clique duplo enquanto anima
 
 function scheduleAIMove() {
+    if (localMode) return;
     if (aiMoveTimeout) {
         clearTimeout(aiMoveTimeout);
     }
@@ -113,7 +142,8 @@ function resetStacks() {
     window.__redoPlaying = false;
 }
 
-function startNewGame(selectedColor = 'white') {
+function startNewGame(selectedColor = 'white', mode = 'ai') {
+    setGameMode(mode);
     if (aiMoveTimeout) {
         clearTimeout(aiMoveTimeout);
         aiMoveTimeout = null;
@@ -136,6 +166,11 @@ function startNewGame(selectedColor = 'white') {
     reviewRetryBaseline = null;
     reviewRetryAnchorIndex = 0;
     updatePlayerColors(selectedColor);
+    localBoardFlipped = localMode && humanColor === 'black';
+    if (typeof window !== 'undefined') {
+        window.localBoardFlipped = localBoardFlipped;
+    }
+    updateBoardFlipButton();
 
     board = [];
     selectedPiece = null;
@@ -192,7 +227,7 @@ function startNewGame(selectedColor = 'white') {
 
     updateTurnMessage();
 
-    if (humanColor === 'black') {
+    if (!localMode && humanColor === 'black') {
         scheduleAIMove();
     }
 
@@ -301,6 +336,21 @@ document.addEventListener('DOMContentLoaded', () => {
     const hintButton = document.getElementById('hintButton');
     if (hintButton) {
         hintButton.addEventListener('click', showHints);
+    }
+    const flipBoardButton = document.getElementById('flipBoardButton');
+    if (flipBoardButton) {
+        flipBoardButton.addEventListener('click', () => {
+            if (!localMode) return;
+            selectedPiece = null;
+            localBoardFlipped = !localBoardFlipped;
+            if (typeof window !== 'undefined') {
+                window.localBoardFlipped = localBoardFlipped;
+            }
+            updateBoardFlipButton();
+            renderBoard();
+            updateTurnMessage();
+        });
+        updateBoardFlipButton();
     }
     const showButton = document.getElementById('showButton');
     if (showButton) {
@@ -543,6 +593,13 @@ function switchTurn() {
         return;
     }
 
+    if (localMode) {
+        if (aiMoveTimeout) {
+            clearTimeout(aiMoveTimeout);
+            aiMoveTimeout = null;
+        }
+        return;
+    }
     if (currentTurn === aiColor) {
         scheduleAIMove();
     } else {
@@ -584,8 +641,8 @@ function updateEnPassantTarget(piece, fromRow, toRow, toCol) {
 function renderBoard() {
     const table = document.querySelector('.chessboard');
     table.innerHTML = '';
-    table.classList.toggle('flipped', humanColor === 'black');
-    const isFlipped = humanColor === 'black';
+    const isFlipped = isBoardFlipped();
+    table.classList.toggle('flipped', isFlipped);
     const fileRow = isFlipped ? 0 : 7;
     const rankCol = isFlipped ? 7 : 0;
 
@@ -898,7 +955,7 @@ async function makeMove(row, col) {
     return;
   }
   if (gameOver || promotionPending || window.__animando) return;
-  const activeSide = reviewRetryMode ? currentTurn : humanColor;
+  const activeSide = reviewRetryMode ? currentTurn : (localMode ? currentTurn : humanColor);
   if (currentTurn !== activeSide) {
     updateTurnMessage();
     return;
@@ -1082,7 +1139,7 @@ async function showHints() {
         return;
     }
     if (gameOver || promotionPending || __animando || undoInProgress || redoInProgress) return;
-    if (currentTurn !== humanColor) {
+    if (!localMode && currentTurn !== humanColor) {
         updateTurnMessage('As dicas estarão disponíveis no seu turno.');
         return;
     }
@@ -1224,6 +1281,27 @@ async function showBestHintArrow() {
     updateGameMessage('Melhor lance sugerido em destaque.');
 }
 
+async function animateReviewUndo(entry) {
+    if (!entry || !entry.lastMove) return;
+    if (typeof window === 'undefined' || typeof window.animateUndoSnapshot !== 'function') return;
+    const move = entry.lastMove;
+    if (!move.from || !move.to) return;
+    const pieceAtDestination = board?.[move.to.row]?.[move.to.col];
+    if (typeof pieceAtDestination === 'undefined') return;
+    try {
+        await window.animateUndoSnapshot({
+            performedMove: {
+                from: { row: move.from.row, col: move.from.col },
+                to: { row: move.to.row, col: move.to.col },
+                piece: pieceAtDestination,
+                promotion: move.promotion || null
+            }
+        }, { duration: BEST_LINE_REWIND_DURATION, easing: 'ease-in-out' });
+    } catch (err) {
+        console.warn('Falha ao animar retorno antes da linha sugerida:', err);
+    }
+}
+
 async function playBetterLine() {
     if (!reviewActive) {
         updateGameMessage('Inicie a revisão para usar a opção Melhor.');
@@ -1247,8 +1325,11 @@ async function playBetterLine() {
     }
     const originalSnapshot = captureCurrentSnapshot();
     let baselineSnapshot = originalSnapshot;
+    let entryToUndo = null;
+    let clamped = baselineIndex;
     if (reviewTimeline.length) {
-        const clamped = Math.max(0, Math.min(baselineIndex, reviewTimeline.length - 1));
+        clamped = Math.max(0, Math.min(baselineIndex, reviewTimeline.length - 1));
+        entryToUndo = reviewTimeline[clamped] || null;
         const previousIdx = Math.max(0, clamped - 1);
         const candidate = reviewTimeline[previousIdx] && reviewTimeline[previousIdx].snapshot;
         if (candidate) {
@@ -1268,11 +1349,16 @@ async function playBetterLine() {
         if (originalSnapshot) {
             restoreSnapshotState(originalSnapshot);
         }
+        reviewLinePlaybackSnapshot = null;
         updateGameMessage('Nenhuma jogada melhor encontrada.');
         return;
     }
+    if (originalSnapshot) {
+        restoreSnapshotState(originalSnapshot, { skipRender: true, skipMessages: true });
+    }
+    await animateReviewUndo(entryToUndo);
     if (bestBaseline) {
-        restoreSnapshotState({ ...bestBaseline, gameOver: false });
+        restoreSnapshotState({ ...bestBaseline, gameOver: false }, { skipMessages: true });
     }
     const first = reviewLineMoves[0];
     let animated = false;
@@ -1291,6 +1377,7 @@ async function playBetterLine() {
         advanceTurnNoAI();
     }
     renderBoard();
+    reviewLinePlaybackSnapshot = captureCurrentSnapshot();
     bestPreviewActive = true;
     reviewLineIndex = 1;
     const showBtn = document.getElementById('showButton');
@@ -1323,6 +1410,10 @@ async function playBetterLine() {
 function updateTurnMessage() {
     if (reviewRetryMode) {
         updateGameMessage(`Modo tentativa: jogue pelas ${currentTurn === 'white' ? 'Brancas' : 'Pretas'}.`);
+        return;
+    }
+    if (localMode) {
+        updateGameMessage(`Turno das ${currentTurn === 'white' ? 'Brancas' : 'Pretas'}`);
         return;
     }
     if (currentTurn === humanColor) {
@@ -2274,6 +2365,8 @@ function enterReviewMode() {
     reviewLineIndex = 0;
     reviewLineExpanded = false;
     reviewLineForIndex = -1;
+    reviewLinePlaybackSnapshot = null;
+    reviewLinePlaybackSnapshot = null;
     reviewShowBaseline = null;
     reviewShowDefaultLabel = true;
     reviewMoves = window.moveHistory.slice();
@@ -2448,36 +2541,59 @@ async function applyLineStep(idx) {
     clearReviewMoveBadges();
     resetHintHighlights();
     removeHintArrow();
-    const base = reviewShowBaseline || bestBaseline;
-    if (base) {
-        restoreSnapshotState({ ...base, gameOver: false });
-    }
+    const sequentialAdvance = bestPreviewActive && reviewLineIndex === idx && !!reviewLinePlaybackSnapshot;
     const originalMoves = reviewMoves;
     const originalHistory = Array.isArray(moveHistory) ? moveHistory.slice() : [];
+    let needsRender = false;
     reviewMoves = reviewLineMoves;
-    const duration = bestPreviewActive ? BEST_LINE_ANIMATION_DURATION : 220;
-    for (let i = 0; i <= idx; i++) {
-        const mv = reviewLineMoves[i];
-        if (i === idx && typeof animateAndApplyMove === 'function') {
-            let animated = false;
-            try {
-                await animateAndApplyMove({ from: mv.from, to: mv.to, piece: board[mv.from.row][mv.from.col], promotion: mv.promotion || null }, { actor: 'analysis', duration, easing: 'ease-out', skipAnimation: false, skipRecord: true, skipHistory: true, skipTurnSwitch: true });
-                animated = true;
-            } catch (_) {
+    if (sequentialAdvance) {
+        const mv = reviewLineMoves[idx];
+        let animated = false;
+        try {
+            await animateAndApplyMove({ from: mv.from, to: mv.to, piece: board[mv.from.row][mv.from.col], promotion: mv.promotion || null }, { actor: 'analysis', duration: BEST_LINE_ANIMATION_DURATION, easing: 'ease-out', skipAnimation: false, skipRecord: true, skipHistory: true, skipTurnSwitch: true });
+            animated = true;
+        } catch (_) {
+            applyReviewMoveInstant(mv, idx);
+            needsRender = true;
+        }
+        if (animated) {
+            advanceTurnNoAI();
+        }
+    } else {
+        const base = reviewShowBaseline || bestBaseline;
+        if (base) {
+            restoreSnapshotState({ ...base, gameOver: false });
+            needsRender = true;
+        }
+        const duration = bestPreviewActive ? BEST_LINE_ANIMATION_DURATION : 220;
+        for (let i = 0; i <= idx; i++) {
+            const mv = reviewLineMoves[i];
+            if (!mv) continue;
+            if (i === idx && typeof animateAndApplyMove === 'function') {
+                let animated = false;
+                try {
+                    await animateAndApplyMove({ from: mv.from, to: mv.to, piece: board[mv.from.row][mv.from.col], promotion: mv.promotion || null }, { actor: 'analysis', duration, easing: 'ease-out', skipAnimation: false, skipRecord: true, skipHistory: true, skipTurnSwitch: true });
+                    animated = true;
+                } catch (_) {
+                    applyReviewMoveInstant(mv, i);
+                }
+                if (animated) {
+                    advanceTurnNoAI();
+                }
+            } else {
                 applyReviewMoveInstant(mv, i);
             }
-            if (animated) {
-                advanceTurnNoAI();
-            }
-        } else {
-            applyReviewMoveInstant(mv, i);
         }
+        needsRender = true;
     }
-    renderBoard();
+    if (needsRender) {
+        renderBoard();
+    }
     reviewMoves = originalMoves;
     moveHistory = originalHistory.slice();
     window.moveHistory = moveHistory.slice();
     reviewLineIndex = idx + 1;
+    reviewLinePlaybackSnapshot = captureCurrentSnapshot();
     setHintLabel();
     updateReviewActionCtas(getCurrentReviewEntry());
 }
@@ -2501,6 +2617,7 @@ function showBestLineAtStep(stepIndex) {
     window.moveHistory = moveHistory.slice();
     reviewLineIndex = stepIndex;
     renderBoard();
+    reviewLinePlaybackSnapshot = captureCurrentSnapshot();
     setHintLabel();
     updateReviewActionCtas(getCurrentReviewEntry());
 }
@@ -2508,6 +2625,7 @@ function showBestLineAtStep(stepIndex) {
 /** Sai da demonstração da linha "Melhor" e volta à posição normal da revisão no lance atual. */
 function exitBestLineDemo() {
     if (!bestPreviewActive && !reviewRetryMode) return;
+    reviewLinePlaybackSnapshot = null;
     if (reviewRetryMode) {
         reviewRetryMode = false;
         if (reviewRetryBaseline && Number.isFinite(reviewRetryAnchorIndex)) {
