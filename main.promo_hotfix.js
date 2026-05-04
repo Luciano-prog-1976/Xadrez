@@ -645,10 +645,12 @@ function renderBoard() {
     table.classList.toggle('flipped', isFlipped);
     const fileRow = isFlipped ? 0 : 7;
     const rankCol = isFlipped ? 7 : 0;
+    const rowOrder = isFlipped ? [7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
+    const colOrder = isFlipped ? [7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
 
-    for (let i = 0; i < 8; i++) {
+    for (const i of rowOrder) {
         const row = document.createElement('tr');
-        for (let j = 0; j < 8; j++) {
+        for (const j of colOrder) {
             const cell = document.createElement('td');
             cell.dataset.row = String(i);
             cell.dataset.col = String(j);

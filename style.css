@@ -302,23 +302,12 @@ h1 {
 }
 
 #flipBoardButton {
-    background-color: #6d5dfc;
+    background-color: #1d4ed8;
+    box-shadow: 0 4px 12px rgba(29, 78, 216, 0.28);
 }
 
 #flipBoardButton:hover {
-    background-color: #5548d8;
-}
-
-.chessboard {
-    transform-origin: center;
-}
-
-.chessboard.flipped {
-    transform: rotate(180deg);
-}
-
-.chessboard.flipped td {
-    transform: rotate(180deg);
+    background-color: #1e40af;
 }
 
 .chessboard td {

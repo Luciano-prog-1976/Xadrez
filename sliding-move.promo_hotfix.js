@@ -157,9 +157,7 @@ function markCastleFlags(piece, fromRow, fromCol, toRow, toCol, capturedPiece) {
   function getCell(row, col) {
     const table = document.querySelector(".chessboard");
     if (!table) return null;
-    const rows = table.querySelectorAll("tr");
-    const r = rows[row];
-    return r ? r.children[col] : null;
+    return table.querySelector(`td[data-row="${row}"][data-col="${col}"]`);
   }
   function rectOfCell(row, col) {
     const cell = getCell(row, col);
@@ -239,11 +237,11 @@ function markCastleFlags(piece, fromRow, fromCol, toRow, toCol, capturedPiece) {
       const table = document.querySelector(".chessboard");
       if (!table || !window.board) return;
 
-      for (let i = 0; i < 8; i++) {
-        const rowEl = table.querySelectorAll("tr")[i];
-        for (let j = 0; j < 8; j++) {
-          const cell = rowEl.children[j];
-          const piece = window.board?.[i]?.[j];
+      const cells = table.querySelectorAll("td[data-row][data-col]");
+      cells.forEach((cell) => {
+          const row = Number(cell.dataset.row);
+          const col = Number(cell.dataset.col);
+          const piece = window.board?.[row]?.[col];
           cell.innerHTML = ""; // esvazia o texto
           if (piece !== undefined) {
             const div = document.createElement("div");
@@ -261,8 +259,7 @@ function markCastleFlags(piece, fromRow, fromCol, toRow, toCol, capturedPiece) {
             }
             cell.appendChild(div);
           }
-        }
-      }
+      });
     }
 
     // já instala imediatamente
