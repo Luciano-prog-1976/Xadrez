@@ -1,0 +1,23 @@
+{
+  "name": "xadrez-javascript",
+  "version": "1.0.0",
+  "description": "",
+  "main": "main.js",
+  "scripts": {},
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Luciano-prog-1976/Xadrez.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/Luciano-prog-1976/Xadrez/issues"
+  },
+  "homepage": "https://github.com/Luciano-prog-1976/Xadrez#readme",
+  "devDependencies": {
+    "@playwright/test": "^1.60.0",
+    "@types/node": "^25.9.1"
+  }
+}

@@ -85,6 +85,109 @@ h1 {
     min-height: 420px;
 }
 
+.analysis-panel {
+    background: #ffffff;
+    color: #172033;
+    border-radius: 8px;
+    padding: 14px;
+    border: 1px solid #d4dae6;
+    box-shadow: 0 12px 32px rgba(15, 23, 42, 0.12);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-height: 360px;
+}
+
+.analysis-panel__header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    border-bottom: 1px solid #e5e7eb;
+    padding-bottom: 10px;
+}
+
+.analysis-panel__eyebrow {
+    margin: 0;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #64748b;
+}
+
+.analysis-panel__title {
+    margin: 2px 0 0;
+    font-size: 1rem;
+    color: #111827;
+}
+
+.analysis-exit {
+    border: 1px solid #cbd5e1;
+    background: #f8fafc;
+    color: #0f172a;
+    border-radius: 8px;
+    padding: 8px 10px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.analysis-exit:hover {
+    background: #e2e8f0;
+}
+
+.analysis-move-text {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    padding: 12px;
+    min-height: 260px;
+    max-height: 520px;
+    overflow-y: auto;
+    line-height: 1.9;
+}
+
+.analysis-line {
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 1.02rem;
+}
+
+.analysis-move-number {
+    color: #64748b;
+    font-weight: 700;
+}
+
+.analysis-move-token {
+    border: none;
+    background: transparent;
+    color: #1f2937;
+    font: inherit;
+    padding: 1px 3px;
+    border-radius: 5px;
+    cursor: pointer;
+}
+
+.analysis-move-token:hover {
+    background: #dbeafe;
+    color: #1d4ed8;
+}
+
+.analysis-move-token.is-active {
+    background: #1d4ed8;
+    color: #ffffff;
+}
+
+.analysis-paren {
+    color: #475569;
+}
+
+.analysis-empty {
+    color: #64748b;
+    font-weight: 700;
+    text-align: center;
+    padding: 24px 8px;
+}
+
 .review-panel__header {
     display: flex;
     justify-content: space-between;
@@ -308,6 +411,22 @@ h1 {
 
 #flipBoardButton:hover {
     background-color: #1e40af;
+}
+
+#savePgnButton {
+    background-color: #0f766e;
+}
+
+#savePgnButton:hover {
+    background-color: #115e59;
+}
+
+#loadPgnButton {
+    background-color: #7c3aed;
+}
+
+#loadPgnButton:hover {
+    background-color: #6d28d9;
 }
 
 .chessboard td {
@@ -670,6 +789,7 @@ h1 {
 .options-list.horizontal {
     flex-direction: row;
     justify-content: center;
+    flex-wrap: wrap;
 }
 
 .options-list label {
@@ -903,7 +1023,8 @@ h1 {
 }
 
 @media (max-width: 900px) {
-    .review-panel {
+    .review-panel,
+    .analysis-panel {
         width: 100%;
         order: 2;
     }

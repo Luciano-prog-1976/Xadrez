@@ -29,6 +29,9 @@
                     <button id="nextButton">Próximo</button>
                     <button id="hintButton">Dica</button>
                     <button id="flipBoardButton" class="hidden" type="button" aria-pressed="false" title="Inverter tabuleiro">Inverter</button>
+                    <button id="savePgnButton" class="hidden" type="button" title="Salvar PGN">Salvar PGN</button>
+                    <button id="loadPgnButton" class="hidden" type="button" title="Carregar PGN">Carregar PGN</button>
+                    <input id="loadPgnInput" class="hidden" type="file" accept=".pgn,text/plain">
                 </div>
                 <div id="reviewActions" class="review-actions hidden">
                     <button id="showButton" class="ghost-btn">Mostrar</button>
@@ -54,6 +57,16 @@
                     <button data-review-nav="next" title="Próximo">▶</button>
                     <button data-review-nav="end" title="Fim">⏭</button>
                 </div>
+            </aside>
+            <aside id="analysisPanel" class="analysis-panel hidden">
+                <header class="analysis-panel__header">
+                    <div>
+                        <p class="analysis-panel__eyebrow">Modo Analise</p>
+                        <h3 class="analysis-panel__title">Jogadas e variantes</h3>
+                    </div>
+                    <button id="exitAnalysisButton" class="analysis-exit" type="button">Sair</button>
+                </header>
+                <div id="analysisMoveText" class="analysis-move-text"></div>
             </aside>
         </div>
     </div>
@@ -107,6 +120,10 @@
                     <label>
                         <input type="radio" id="modeLocal" name="gameMode" value="local">
                         <span>Local (2 jogadores)</span>
+                    </label>
+                    <label>
+                        <input type="radio" id="modeAnalysis" name="gameMode" value="analysis">
+                        <span>Analise</span>
                     </label>
                 </div>
                 <h2>Escolha sua cor</h2>

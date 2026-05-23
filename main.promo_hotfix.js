@@ -49,6 +49,11 @@ let reviewLineForIndex = -1;
 let reviewEngineTaskQueue = Promise.resolve();
 let reviewAnalysisSession = 0;
 let reviewLinePlaybackSnapshot = null;
+let analysisRoot = null;
+let analysisCurrentNode = null;
+let analysisNodeSeq = 0;
+let analysisNavigationInProgress = false;
+let analysisLastNavigationAt = 0;
 
 // Duração da animação na linha "Melhor" (ms)
 const BEST_LINE_ANIMATION_DURATION = 240;
@@ -71,20 +76,25 @@ if (typeof window !== 'undefined') {
 let humanColor = 'white';
 let aiColor = 'black';
 let localMode = false;
+let analysisMode = false;
 let localBoardFlipped = false;
 if (typeof window !== 'undefined') {
     window.humanColor = humanColor;
     window.aiColor = aiColor;
     window.localMode = localMode;
+    window.analysisMode = analysisMode;
     window.localBoardFlipped = localBoardFlipped;
 }
 
 function setGameMode(mode) {
-    localMode = mode === 'local';
+    analysisMode = mode === 'analysis';
+    localMode = mode === 'local' || analysisMode;
     if (typeof window !== 'undefined') {
         window.localMode = localMode;
+        window.analysisMode = analysisMode;
     }
     updateBoardFlipButton();
+    updateAnalysisControls();
 }
 
 function isBoardFlipped() {
@@ -98,6 +108,20 @@ function updateBoardFlipButton() {
     flipButton.classList.toggle('hidden', !localMode);
     flipButton.setAttribute('aria-pressed', String(isBoardFlipped()));
     flipButton.title = isBoardFlipped() ? 'Voltar tabuleiro' : 'Inverter tabuleiro';
+}
+
+function updateAnalysisControls() {
+    if (typeof document === 'undefined') return;
+    ['savePgnButton', 'loadPgnButton'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.classList.toggle('hidden', !analysisMode);
+    });
+    const panel = document.getElementById('analysisPanel');
+    if (panel) panel.classList.toggle('hidden', !analysisMode);
+    if (analysisMode) {
+        setReviewPanelVisible(false);
+        renderAnalysisMovePanel();
+    }
 }
 
 // variáveis de roque
@@ -218,6 +242,7 @@ function startNewGame(selectedColor = 'white', mode = 'ai') {
     window.currentTurn = currentTurn;
     window.currentBoard = board;
     reviewInitial = captureCurrentSnapshot();
+    initAnalysisTree();
     reviewRetryMode = false;
 
     const whiteRadio = document.getElementById('humanWhite');
@@ -279,6 +304,10 @@ document.addEventListener('DOMContentLoaded', () => {
     const undoButton = document.getElementById('undoButton');
     if (undoButton) {
         undoButton.addEventListener('click', async () => {
+            if (analysisMode) {
+                analysisUndoMove();
+                return;
+            }
             if (reviewActive) {
                 if (reviewRetryMode) {
                     updateGameMessage('Modo tentativa ativo. Clique em Continuar para voltar à revisão.');
@@ -308,6 +337,10 @@ document.addEventListener('DOMContentLoaded', () => {
     const nextButton = document.getElementById('nextButton');
     if (nextButton) {
         nextButton.addEventListener('click', async () => {
+            if (analysisMode) {
+                analysisNextMove();
+                return;
+            }
             if (reviewActive) {
                 if (reviewRetryMode) {
                     updateGameMessage('Modo tentativa ativo. Clique em Continuar para voltar à revisão.');
@@ -351,6 +384,28 @@ document.addEventListener('DOMContentLoaded', () => {
             updateTurnMessage();
         });
         updateBoardFlipButton();
+    }
+    const savePgnButton = document.getElementById('savePgnButton');
+    if (savePgnButton) {
+        savePgnButton.addEventListener('click', saveAnalysisPgn);
+    }
+    const loadPgnButton = document.getElementById('loadPgnButton');
+    const loadPgnInput = document.getElementById('loadPgnInput');
+    if (loadPgnButton && loadPgnInput) {
+        loadPgnButton.addEventListener('click', () => loadPgnInput.click());
+        loadPgnInput.addEventListener('change', () => {
+            const file = loadPgnInput.files && loadPgnInput.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = () => loadAnalysisPgnText(String(reader.result || ''));
+            reader.onerror = () => updateGameMessage('Nao foi possivel ler o PGN.');
+            reader.readAsText(file);
+            loadPgnInput.value = '';
+        });
+    }
+    const exitAnalysisButton = document.getElementById('exitAnalysisButton');
+    if (exitAnalysisButton) {
+        exitAnalysisButton.addEventListener('click', exitAnalysisMode);
     }
     const showButton = document.getElementById('showButton');
     if (showButton) {
@@ -542,9 +597,13 @@ function handlePromotionChoice(chosen) {
   // 5) redesenha e segue o jogo normalmente
   if (typeof window.renderBoard === 'function') window.renderBoard();
   const opp = isWhite ? 'black' : 'white';
-  if (typeof window.isCheckmate === 'function' && window.isCheckmate(opp, window.board)) return;
+  if (typeof window.isCheckmate === 'function' && window.isCheckmate(opp, window.board)) {
+    if (analysisMode) recordAnalysisMoveFromHistory();
+    return;
+  }
   if (typeof window.announceCheck === 'function') window.announceCheck(opp);
   if (typeof window.switchTurn === 'function') window.switchTurn();
+  if (analysisMode) recordAnalysisMoveFromHistory();
 }
 
 
@@ -1012,9 +1071,10 @@ async function makeMove(row, col) {
         await window.animateAndApplyMove(
           { from: { row: fromRow, col: fromCol }, to: { row, col }, piece },
           {
-              actor: reviewRetryMode ? 'analysis' : 'human',
+              actor: (analysisMode || reviewRetryMode) ? 'analysis' : 'human',
               duration: 280,
               easing: 'ease-in-out',
+              skipAnimation: false,
               skipRecord: reviewRetryMode,
               skipHistory: reviewRetryMode
           }
@@ -1022,6 +1082,10 @@ async function makeMove(row, col) {
 
         // se abriu modal de promoção, para por aqui (a troca de turno acontece após a escolha)
         if (window.promotionPending) return;
+
+        if (analysisMode) {
+          recordAnalysisMoveFromHistory();
+        }
 
         // log opcional
         try {
@@ -1414,6 +1478,12 @@ function updateTurnMessage() {
         updateGameMessage(`Modo tentativa: jogue pelas ${currentTurn === 'white' ? 'Brancas' : 'Pretas'}.`);
         return;
     }
+    if (analysisMode) {
+        const variants = analysisCurrentNode && analysisCurrentNode.children ? analysisCurrentNode.children.length : 0;
+        const suffix = variants > 1 ? ` (${variants} variantes)` : '';
+        updateGameMessage(`Analise: turno das ${currentTurn === 'white' ? 'Brancas' : 'Pretas'}${suffix}`);
+        return;
+    }
     if (localMode) {
         updateGameMessage(`Turno das ${currentTurn === 'white' ? 'Brancas' : 'Pretas'}`);
         return;
@@ -1544,9 +1614,527 @@ function cloneSnapshotState(state) {
     };
 }
 
+function createAnalysisNode(move = null, parent = null) {
+    return {
+        id: analysisNodeSeq++,
+        move,
+        parent,
+        children: [],
+        snapshotAfter: null,
+        preferredChildIndex: 0
+    };
+}
+
+function initAnalysisTree() {
+    analysisNodeSeq = 0;
+    analysisRoot = createAnalysisNode(null, null);
+    analysisRoot.snapshotAfter = cloneSnapshotState(captureCurrentSnapshot());
+    analysisCurrentNode = analysisRoot;
+    if (typeof window !== 'undefined') {
+        window.analysisRoot = analysisRoot;
+        window.analysisCurrentNode = analysisCurrentNode;
+    }
+    renderAnalysisMovePanel();
+}
+
+function getAnalysisPath(node = analysisCurrentNode) {
+    const path = [];
+    let cur = node;
+    while (cur && cur.parent) {
+        path.unshift(cur.move);
+        cur = cur.parent;
+    }
+    return path;
+}
+
+function recordAnalysisMoveFromHistory() {
+    if (!analysisMode || !analysisCurrentNode || !Array.isArray(window.moveHistory) || !window.moveHistory.length) return;
+    const move = String(window.moveHistory[window.moveHistory.length - 1] || '').trim();
+    if (!move) return;
+    const hadChildren = analysisCurrentNode.children.length > 0;
+    let child = analysisCurrentNode.children.find(item => item.move === move);
+    if (!child) {
+        child = createAnalysisNode(move, analysisCurrentNode);
+        analysisCurrentNode.children.push(child);
+    }
+    child.snapshotAfter = cloneSnapshotState(captureCurrentSnapshot());
+    if (!hadChildren) {
+        analysisCurrentNode.preferredChildIndex = analysisCurrentNode.children.indexOf(child);
+    }
+    analysisCurrentNode = child;
+    if (typeof window !== 'undefined') window.analysisCurrentNode = analysisCurrentNode;
+    moveHistory = getAnalysisPath();
+    window.moveHistory = moveHistory;
+    renderAnalysisMovePanel();
+}
+
+function isAnalysisAncestor(ancestor, node) {
+    let cur = node;
+    while (cur) {
+        if (cur === ancestor) return true;
+        cur = cur.parent;
+    }
+    return false;
+}
+
+async function restoreAnalysisNode(node, opts = {}) {
+    if (!node || !node.snapshotAfter) return false;
+    const animate = opts.animate !== false;
+    const currentNode = analysisCurrentNode;
+
+    if (animate && currentNode && node !== currentNode && currentNode.parent !== node && isAnalysisAncestor(node, currentNode)) {
+        let cur = currentNode;
+        while (cur && cur !== node) {
+            const parent = cur.parent;
+            if (!parent) break;
+            await restoreAnalysisNode(parent, { animate: true });
+            cur = analysisCurrentNode;
+        }
+        return analysisCurrentNode === node;
+    }
+
+    if (animate && node.parent && currentNode !== node.parent && currentNode !== node) {
+        await restoreAnalysisNode(node.parent, { animate: false });
+        return restoreAnalysisNode(node, { animate: true });
+    }
+
+    if (animate && currentNode && node.parent === currentNode && node.move && typeof window.animateAndApplyMove === 'function') {
+        const mv = parseHistoryMove(node.move);
+        const piece = board?.[mv?.from?.row]?.[mv?.from?.col];
+        if (mv && piece) {
+            try {
+                await window.animateAndApplyMove(
+                    { from: mv.from, to: mv.to, piece, promotion: mv.promotion || null },
+                    { actor: 'analysis', duration: 360, easing: 'ease-in-out', skipAnimation: false, skipRecord: true, skipHistory: true }
+                );
+                restoreSnapshotState(cloneSnapshotState(node.snapshotAfter), { skipRender: true, skipMessages: true });
+                analysisCurrentNode = node;
+                if (typeof window !== 'undefined') window.analysisCurrentNode = analysisCurrentNode;
+                moveHistory = getAnalysisPath(node);
+                window.moveHistory = moveHistory;
+                gameOver = false;
+                window.gameOver = false;
+                renderBoard();
+                renderAnalysisMovePanel();
+                updateTurnMessage();
+                return true;
+            } catch (err) {
+                console.error('Falha ao animar lance da analise:', err);
+            }
+        }
+    }
+
+    if (animate && currentNode && currentNode.parent === node && currentNode.move && typeof window.animatePieceVisual === 'function') {
+        const mv = parseHistoryMove(currentNode.move);
+        const piece = board?.[mv?.to?.row]?.[mv?.to?.col];
+        if (mv && piece) {
+            try {
+                await window.animatePieceVisual(
+                    { row: mv.to.row, col: mv.to.col },
+                    { row: mv.from.row, col: mv.from.col },
+                    piece,
+                    { duration: 300, easing: 'ease-in-out', skipAnimation: false }
+                );
+            } catch (err) {
+                console.error('Falha ao animar retorno da analise:', err);
+            }
+        }
+    }
+
+    restoreSnapshotState(cloneSnapshotState(node.snapshotAfter));
+    analysisCurrentNode = node;
+    if (typeof window !== 'undefined') window.analysisCurrentNode = analysisCurrentNode;
+    moveHistory = getAnalysisPath(node);
+    window.moveHistory = moveHistory;
+    gameOver = false;
+    window.gameOver = false;
+    renderBoard();
+    renderAnalysisMovePanel();
+    updateTurnMessage();
+    return true;
+}
+
+async function analysisUndoMove() {
+    const now = Date.now();
+    if (now - analysisLastNavigationAt < 320) return;
+    analysisLastNavigationAt = now;
+    if (analysisNavigationInProgress) return;
+    if (!analysisMode || !analysisCurrentNode || !analysisCurrentNode.parent) {
+        updateGameMessage('Nenhum lance para voltar.');
+        return;
+    }
+    analysisNavigationInProgress = true;
+    try {
+        const current = analysisCurrentNode;
+        const target = current.parent;
+        const mv = parseHistoryMove(current.move);
+        const piece = board?.[mv?.to?.row]?.[mv?.to?.col];
+        const restoredPieceAtOrigin = target?.snapshotAfter?.board?.[mv?.from?.row]?.[mv?.from?.col];
+        if (mv && piece && typeof window.animatePieceVisual === 'function') {
+            try {
+                await window.animatePieceVisual(
+                    { row: mv.to.row, col: mv.to.col },
+                    { row: mv.from.row, col: mv.from.col },
+                    piece,
+                    {
+                        duration: 300,
+                        easing: 'ease-in-out',
+                        skipAnimation: false,
+                        hideTargetUntilEnd: !!restoredPieceAtOrigin
+                    }
+                );
+            } catch (err) {
+                console.error('Falha ao animar retorno da analise:', err);
+            }
+        }
+        await restoreAnalysisNode(target, { animate: false });
+    } finally {
+        analysisNavigationInProgress = false;
+    }
+}
+
+async function analysisNextMove() {
+    const now = Date.now();
+    if (now - analysisLastNavigationAt < 320) return;
+    analysisLastNavigationAt = now;
+    if (analysisNavigationInProgress) return;
+    if (!analysisMode || !analysisCurrentNode || !analysisCurrentNode.children.length) {
+        updateGameMessage('Nenhuma variante para avancar.');
+        return;
+    }
+    const idx = Math.max(0, Math.min(analysisCurrentNode.preferredChildIndex || 0, analysisCurrentNode.children.length - 1));
+    analysisNavigationInProgress = true;
+    try {
+        await restoreAnalysisNode(analysisCurrentNode.children[idx]);
+    } finally {
+        analysisNavigationInProgress = false;
+    }
+}
+
+function exitAnalysisMode() {
+    analysisMode = false;
+    localMode = false;
+    if (typeof window !== 'undefined') {
+        window.analysisMode = false;
+        window.localMode = false;
+    }
+    const setupModal = document.getElementById('setupModal');
+    const mainShell = document.getElementById('mainShell');
+    if (setupModal) setupModal.classList.remove('hidden');
+    if (mainShell) mainShell.classList.add('hidden');
+    updateBoardFlipButton();
+    updateAnalysisControls();
+    updateGameMessage('Configure a partida para comecar');
+}
+
+function getAnalysisNodePly(node) {
+    let plyIndex = 0;
+    let cur = node;
+    while (cur && cur.parent) {
+        plyIndex++;
+        cur = cur.parent;
+    }
+    return plyIndex;
+}
+
+function toPortugueseMoveText(text) {
+    if (!text) return '';
+    return String(text).replace(/^N/, 'C').replace(/^Q/, 'D').replace(/^R/, 'T').replace(/^K/, 'R');
+}
+
+function analysisDisplayMove(parentNode, childNode) {
+    const snapshot = parentNode && parentNode.snapshotAfter ? parentNode.snapshotAfter : (analysisRoot && analysisRoot.snapshotAfter);
+    return toPortugueseMoveText(formatMoveFromSnapshot(snapshot, childNode.move) || prettyUci(childNode.move));
+}
+
+function appendAnalysisText(container, text, className = '') {
+    const span = document.createElement('span');
+    span.textContent = text;
+    if (className) span.className = className;
+    container.appendChild(span);
+    return span;
+}
+
+function appendAnalysisMoveButton(container, parentNode, childNode, plyIndex, isVariationStart = false, trailingSpace = true) {
+    if (plyIndex % 2 === 0) {
+        appendAnalysisText(container, `${Math.floor(plyIndex / 2) + 1}. `, 'analysis-move-number');
+    } else if (isVariationStart) {
+        appendAnalysisText(container, `${Math.floor(plyIndex / 2) + 1}... `, 'analysis-move-number');
+    }
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'analysis-move-token';
+    if (childNode === analysisCurrentNode) button.classList.add('is-active');
+    button.textContent = analysisDisplayMove(parentNode, childNode);
+    button.title = childNode.move;
+    button.addEventListener('click', async () => {
+        const now = Date.now();
+        if (now - analysisLastNavigationAt < 320) return;
+        analysisLastNavigationAt = now;
+        if (analysisNavigationInProgress) return;
+        analysisNavigationInProgress = true;
+        try {
+            await restoreAnalysisNode(childNode);
+        } finally {
+            analysisNavigationInProgress = false;
+        }
+    });
+    container.appendChild(button);
+    if (trailingSpace) appendAnalysisText(container, ' ');
+}
+
+function renderAnalysisVariation(container, parentNode, childNode, plyIndex) {
+    appendAnalysisMoveButton(container, parentNode, childNode, plyIndex, true, !!(childNode.children && childNode.children.length));
+    renderAnalysisLine(container, childNode, plyIndex + 1);
+}
+
+function renderAnalysisLine(container, parentNode, plyIndex) {
+    if (!parentNode || !Array.isArray(parentNode.children) || !parentNode.children.length) return;
+    const mainIndex = Math.max(0, Math.min(parentNode.preferredChildIndex || 0, parentNode.children.length - 1));
+    const main = parentNode.children[mainIndex];
+    appendAnalysisMoveButton(container, parentNode, main, plyIndex, false);
+    parentNode.children.forEach((child, idx) => {
+        if (idx === mainIndex) return;
+        appendAnalysisText(container, '(', 'analysis-paren');
+        renderAnalysisVariation(container, parentNode, child, plyIndex);
+        appendAnalysisText(container, ') ', 'analysis-paren');
+    });
+    renderAnalysisLine(container, main, plyIndex + 1);
+}
+
+function renderAnalysisMovePanel() {
+    if (typeof document === 'undefined') return;
+    const box = document.getElementById('analysisMoveText');
+    if (!box) return;
+    box.innerHTML = '';
+    if (!analysisRoot || !analysisRoot.children || !analysisRoot.children.length) {
+        const empty = document.createElement('div');
+        empty.className = 'analysis-empty';
+        empty.textContent = 'Nenhuma jogada registrada.';
+        box.appendChild(empty);
+        return;
+    }
+    const line = document.createElement('div');
+    line.className = 'analysis-line';
+    renderAnalysisLine(line, analysisRoot, 0);
+    box.appendChild(line);
+}
+
+function getPgnMovePrefix(plyIndex) {
+    const moveNo = Math.floor(plyIndex / 2) + 1;
+    return plyIndex % 2 === 0 ? `${moveNo}.` : `${moveNo}...`;
+}
+
+function analysisMoveText(parentNode, childNode) {
+    const snapshot = parentNode && parentNode.snapshotAfter ? parentNode.snapshotAfter : (analysisRoot && analysisRoot.snapshotAfter);
+    const san = formatMoveFromSnapshot(snapshot, childNode.move) || prettyUci(childNode.move);
+    return `${san} {[%uci ${childNode.move}]}`;
+}
+
+function renderAnalysisPgnLine(parentNode, plyIndex) {
+    if (!parentNode || !Array.isArray(parentNode.children) || !parentNode.children.length) return '';
+    const mainIndex = Math.max(0, Math.min(parentNode.preferredChildIndex || 0, parentNode.children.length - 1));
+    const main = parentNode.children[mainIndex];
+    const parts = [`${getPgnMovePrefix(plyIndex)} ${analysisMoveText(parentNode, main)}`];
+    parentNode.children.forEach((child, idx) => {
+        if (idx === mainIndex) return;
+        const variation = renderAnalysisPgnMoveAndContinuation(parentNode, child, plyIndex);
+        if (variation) parts.push(`(${variation})`);
+    });
+    const continuation = renderAnalysisPgnLine(main, plyIndex + 1);
+    if (continuation) parts.push(continuation);
+    return parts.join(' ');
+}
+
+function renderAnalysisPgnMoveAndContinuation(parentNode, childNode, plyIndex) {
+    const parts = [`${getPgnMovePrefix(plyIndex)} ${analysisMoveText(parentNode, childNode)}`];
+    const continuation = renderAnalysisPgnLine(childNode, plyIndex + 1);
+    if (continuation) parts.push(continuation);
+    return parts.join(' ');
+}
+
+function buildAnalysisPgn() {
+    if (!analysisRoot) initAnalysisTree();
+    const body = renderAnalysisPgnLine(analysisRoot, 0) || '*';
+    const today = new Date();
+    const date = [
+        today.getFullYear(),
+        String(today.getMonth() + 1).padStart(2, '0'),
+        String(today.getDate()).padStart(2, '0')
+    ].join('.');
+    return [
+        '[Event "Analise"]',
+        '[Site "Xadrez Javascript"]',
+        `[Date "${date}"]`,
+        '[Round "-"]',
+        '[White "Brancas"]',
+        '[Black "Pretas"]',
+        '[Result "*"]',
+        '',
+        body
+    ].join('\n');
+}
+
+function saveAnalysisPgn() {
+    if (!analysisMode) return;
+    const blob = new Blob([buildAnalysisPgn()], { type: 'application/x-chess-pgn;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'analise.pgn';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => {
+        URL.revokeObjectURL(url);
+        a.remove();
+    }, 50);
+    updateGameMessage('Analise salva em PGN.');
+}
+
+function tokenizePgnWithUciComments(text) {
+    const tokens = [];
+    let i = 0;
+    while (i < text.length) {
+        const ch = text[i];
+        if (/\s/.test(ch)) {
+            i++;
+            continue;
+        }
+        if (ch === '(' || ch === ')') {
+            tokens.push(ch);
+            i++;
+            continue;
+        }
+        if (ch === '{') {
+            const end = text.indexOf('}', i + 1);
+            const comment = text.slice(i + 1, end === -1 ? text.length : end);
+            const match = comment.match(/\[%uci\s+([a-h][1-8][a-h][1-8][qrbn]?)\]/i);
+            if (match) tokens.push({ type: 'uci', move: match[1].toLowerCase() });
+            i = end === -1 ? text.length : end + 1;
+            continue;
+        }
+        while (i < text.length && !/\s|\(|\)|\{/.test(text[i])) i++;
+    }
+    return tokens;
+}
+
+function buildAnalysisTreeFromPgn(text) {
+    const tokens = tokenizePgnWithUciComments(text);
+    const root = createAnalysisNode(null, null);
+    root.snapshotAfter = cloneSnapshotState(captureCurrentSnapshot());
+    let current = root;
+    const stack = [];
+    for (const token of tokens) {
+        if (token === '(') {
+            stack.push(current);
+            current = current && current.parent ? current.parent : root;
+        } else if (token === ')') {
+            current = stack.pop() || root;
+        } else if (token && token.type === 'uci') {
+            let child = current.children.find(item => item.move === token.move);
+            if (!child) {
+                child = createAnalysisNode(token.move, current);
+                current.children.push(child);
+            }
+            current = child;
+        }
+    }
+    return root;
+}
+
+function applyAnalysisParsedMove(mv) {
+    if (!mv || !board) return false;
+    const piece = board?.[mv.from.row]?.[mv.from.col];
+    if (!piece || !isLegalMove(piece, mv.from.row, mv.from.col, mv.to.row, mv.to.col, board, mv)) return false;
+    const isPawn = String(piece).toUpperCase() === 'P';
+    const isKing = String(piece).toUpperCase() === 'K';
+    const isCastle = isKing && Math.abs(mv.to.col - mv.from.col) === 2;
+    let capturedPiece = board?.[mv.to.row]?.[mv.to.col];
+    if (isPawn && mv.from.col !== mv.to.col && !capturedPiece && enPassantTarget && enPassantTarget.row === mv.to.row && enPassantTarget.col === mv.to.col) {
+        const capRow = piece === 'P' ? mv.to.row + 1 : mv.to.row - 1;
+        capturedPiece = board[capRow]?.[mv.to.col];
+        if (board[capRow]) board[capRow][mv.to.col] = undefined;
+    }
+    board[mv.to.row][mv.to.col] = mv.promotion
+        ? (piece === piece.toUpperCase() ? mv.promotion.toUpperCase() : mv.promotion.toLowerCase())
+        : piece;
+    board[mv.from.row][mv.from.col] = undefined;
+    if (isCastle) {
+        const rookFromCol = mv.to.col > mv.from.col ? 7 : 0;
+        const rookToCol = mv.to.col > mv.from.col ? 5 : 3;
+        const rook = board[mv.from.row][rookFromCol];
+        board[mv.from.row][rookFromCol] = undefined;
+        if (rook) board[mv.from.row][rookToCol] = rook;
+        if (piece === 'K') whiteHasCastled = window.whiteHasCastled = true;
+        if (piece === 'k') blackHasCastled = window.blackHasCastled = true;
+    }
+    setCastleFlagsOnMove(piece, mv.from.row, mv.from.col, mv.to.row, mv.to.col, capturedPiece);
+    whiteKingMoved = !!window.whiteKingMoved;
+    blackKingMoved = !!window.blackKingMoved;
+    whiteRookMovedLeft = !!window.whiteRookMovedLeft;
+    whiteRookMovedRight = !!window.whiteRookMovedRight;
+    blackRookMovedLeft = !!window.blackRookMovedLeft;
+    blackRookMovedRight = !!window.blackRookMovedRight;
+    updateEnPassantTarget(piece, mv.from.row, mv.to.row, mv.to.col);
+    currentTurn = currentTurn === 'white' ? 'black' : 'white';
+    window.currentTurn = currentTurn;
+    ply++;
+    window.ply = ply;
+    moveHistory.push(moveToUciString(mv));
+    window.moveHistory = moveHistory;
+    return true;
+}
+
+function hydrateAnalysisTreeSnapshots(root) {
+    const hydrateChildren = (node) => {
+        for (const child of node.children) {
+            restoreSnapshotState(cloneSnapshotState(node.snapshotAfter), { skipRender: true, skipMessages: true });
+            const mv = parseHistoryMove(child.move);
+            if (!applyAnalysisParsedMove(mv)) return false;
+            child.snapshotAfter = cloneSnapshotState(captureCurrentSnapshot());
+            if (!hydrateChildren(child)) return false;
+        }
+        return true;
+    };
+    return hydrateChildren(root);
+}
+
+function deepestMainlineNode(root) {
+    let node = root;
+    while (node && node.children && node.children.length) {
+        const idx = Math.max(0, Math.min(node.preferredChildIndex || 0, node.children.length - 1));
+        node = node.children[idx];
+    }
+    return node || root;
+}
+
+function loadAnalysisPgnText(text) {
+    if (!analysisMode) return;
+    const preserved = captureCurrentSnapshot();
+    startNewGame(humanColor, 'analysis');
+    const root = buildAnalysisTreeFromPgn(text);
+    if (!hydrateAnalysisTreeSnapshots(root)) {
+        restoreSnapshotState(preserved);
+        initAnalysisTree();
+        updateGameMessage('Nao foi possivel carregar este PGN.');
+        return;
+    }
+    analysisRoot = root;
+    if (typeof window !== 'undefined') window.analysisRoot = analysisRoot;
+    restoreAnalysisNode(deepestMainlineNode(analysisRoot), { animate: false });
+    updateGameMessage('PGN carregado para analise.');
+}
+
 function setReviewPanelVisible(visible) {
     const panel = document.getElementById('reviewPanel');
     if (panel) panel.classList.toggle('hidden', !visible);
+    if (visible) {
+        const analysisPanel = document.getElementById('analysisPanel');
+        if (analysisPanel) analysisPanel.classList.add('hidden');
+    } else if (analysisMode) {
+        const analysisPanel = document.getElementById('analysisPanel');
+        if (analysisPanel) analysisPanel.classList.remove('hidden');
+    }
 }
 
 function buildMoveMarkerHtml(entry) {

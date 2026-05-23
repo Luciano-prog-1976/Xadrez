@@ -203,6 +203,38 @@ function markCastleFlags(piece, fromRow, fromCol, toRow, toCol, capturedPiece) {
     return float;
   }
 
+  function createFloatFromPiece(piece, row, col) {
+    const cell = getCell(row, col);
+    if (!cell || !piece) return null;
+    const float = document.createElement("div");
+    float.className = "piece-float";
+    const spriteClass = PIECE_CLASS[piece];
+    if (spriteClass) {
+      const div = document.createElement("div");
+      div.className = "sprite sprite-" + spriteClass;
+      float.appendChild(div);
+    } else {
+      const span = document.createElement("span");
+      span.textContent = (window.getPieceUnicode ? window.getPieceUnicode(piece) : "") || piece;
+      span.style.display = "flex";
+      span.style.alignItems = "center";
+      span.style.justifyContent = "center";
+      span.style.fontSize = window.getComputedStyle(cell).fontSize || "36px";
+      span.style.lineHeight = "1";
+      float.appendChild(span);
+    }
+    const r = cell.getBoundingClientRect();
+    float.style.position = "fixed";
+    float.style.left = r.left + "px";
+    float.style.top = r.top + "px";
+    float.style.width = r.width + "px";
+    float.style.height = r.height + "px";
+    float.style.pointerEvents = "none";
+    float.style.willChange = "transform";
+    float.style.zIndex = 9999;
+    return float;
+  }
+
   function hideCellContent(row, col) {
   const c = getCell(row, col);
   if (!c) return;
@@ -210,6 +242,9 @@ function markCastleFlags(piece, fromRow, fromCol, toRow, toCol, capturedPiece) {
   const el = c.querySelector('.sprite') || c.firstElementChild;
   if (el) {
     el.style.visibility = 'hidden'; // ou el.style.opacity = '0';
+  } else {
+    c.dataset.prevColor = c.style.color || '';
+    c.style.color = 'transparent';
   }
 }
   function showCellContent(row, col) {
@@ -218,6 +253,9 @@ function markCastleFlags(piece, fromRow, fromCol, toRow, toCol, capturedPiece) {
   const el = c.querySelector('.sprite') || c.firstElementChild;
   if (el) {
     el.style.visibility = ''; // ou el.style.opacity = '';
+  } else if ('prevColor' in c.dataset) {
+    c.style.color = c.dataset.prevColor;
+    delete c.dataset.prevColor;
   }
 }
 
@@ -322,12 +360,11 @@ function markCastleFlags(piece, fromRow, fromCol, toRow, toCol, capturedPiece) {
     const fromRect = rectOfCell(fromRow, fromCol);
     const toRect   = rectOfCell(toRow, toCol);
     if (fromRect && toRect) {
-      const float = createFloatFromCell(fromRow, fromCol);
+      const float = createFloatFromCell(fromRow, fromCol) || createFloatFromPiece(piece, fromRow, fromCol);
       if (float) {
         document.body.appendChild(float);
         hideCellContent(fromRow, fromCol);
         const captured = !sameSquare && window.board[toRow][toCol] !== undefined;
-        if (captured) hideCellContent(toRow, toCol);
 
         const dx = (toRect.x - fromRect.x);
         const dy = (toRect.y - fromRect.y);
@@ -349,7 +386,7 @@ function markCastleFlags(piece, fromRow, fromCol, toRow, toCol, capturedPiece) {
         cleanup = () => {
           float.remove();
           showCellContent(fromRow, fromCol);
-          showCellContent(toRow, toCol);
+          if (!captured) showCellContent(toRow, toCol);
         };
       }
     }
@@ -496,6 +533,47 @@ if (isPromotion) {
 
   const animationState = { running: false };
 
+  async function animatePieceVisual(from, to, piece, opts) {
+    if (!from || !to) return false;
+    const startRect = rectOfCell(from.row, from.col);
+    const endRect = rectOfCell(to.row, to.col);
+    if (!startRect || !endRect) return false;
+    const float = createFloatFromCell(from.row, from.col) || createFloatFromPiece(piece, from.row, from.col);
+    if (!float) return false;
+    const duration = Number.isFinite(opts && opts.duration) ? opts.duration : 220;
+    const easing = opts && opts.easing ? opts.easing : 'ease-out';
+    const skip = !!(opts && opts.skipAnimation);
+    const hideTargetUntilEnd = !!(opts && opts.hideTargetUntilEnd);
+    document.body.appendChild(float);
+    hideCellContent(from.row, from.col);
+    if (hideTargetUntilEnd) hideCellContent(to.row, to.col);
+    try {
+      if (!skip) {
+        const dx = endRect.x - startRect.x;
+        const dy = endRect.y - startRect.y;
+        if (hasWAAPI && typeof float.animate === 'function') {
+          await float.animate(
+            [{ transform: "translate(0,0)" }, { transform: `translate(${dx}px, ${dy}px)` }],
+            { duration, easing, fill: "forwards" }
+          ).finished;
+        } else {
+          float.style.transition = `transform ${duration}ms ${easing}`;
+          await new Promise(res => {
+            requestAnimationFrame(() => {
+              float.style.transform = `translate(${dx}px, ${dy}px)`;
+              setTimeout(res, duration + 16);
+            });
+          });
+        }
+      }
+    } finally {
+      showCellContent(from.row, from.col);
+      if (hideTargetUntilEnd) showCellContent(to.row, to.col);
+      try { float.remove(); } catch (_) {}
+    }
+    return true;
+  }
+
   async function animateUndoSnapshot(snapshot, opts) {
     if (!snapshot || !snapshot.performedMove) return false;
     const move = snapshot.performedMove;
@@ -513,7 +591,7 @@ if (isPromotion) {
     const endRect = rectOfCell(fromRow, fromCol);
     if (!startRect || !endRect) return false;
 
-    const float = createFloatFromCell(toRow, toCol);
+    const float = createFloatFromCell(toRow, toCol) || createFloatFromPiece(pieceAtDestination, toRow, toCol);
     if (!float) return false;
 
     const duration = Number.isFinite(opts && opts.duration) ? opts.duration : 220;
@@ -564,6 +642,7 @@ if (isPromotion) {
     return animateAndApplyMove(move, opts);
   };
   window.animateUndoSnapshot = animateUndoSnapshot;
+  window.animatePieceVisual = animatePieceVisual;
 
   // Instala renderização com sprites (o usuário pode comentar se não quiser)
   document.addEventListener("DOMContentLoaded", installSpriteRenderer);
