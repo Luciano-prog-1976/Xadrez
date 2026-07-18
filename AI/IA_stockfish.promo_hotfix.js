@@ -39,7 +39,7 @@
         // stockfish.wasm estejam no mesmo diretório do projeto.
         if (stockfishWorker) return stockfishWorker;
         try {
-            stockfishWorker = new Worker('stockfish.js');
+            stockfishWorker = new Worker('../AI/stockfish.js');
         } catch (e) {
             console.error('Erro ao inicializar o Web Worker do Stockfish:', e);
             stockfishWorker = null;

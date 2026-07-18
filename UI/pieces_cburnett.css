@@ -1,0 +1,13 @@
+/* pieces_cburnett.css — map classes to Cburnett SVGs (download them into cburnett/ first) */
+.sprite-wk { background-image: url("../cburnett/w_king.svg"); }
+.sprite-wq { background-image: url("../cburnett/w_queen.svg"); }
+.sprite-wr { background-image: url("../cburnett/w_rook.svg"); }
+.sprite-wb { background-image: url("../cburnett/w_bishop.svg"); }
+.sprite-wn { background-image: url("../cburnett/w_knight.svg"); }
+.sprite-wp { background-image: url("../cburnett/w_pawn.svg"); }
+.sprite-bk { background-image: url("../cburnett/b_king.svg"); }
+.sprite-bq { background-image: url("../cburnett/b_queen.svg"); }
+.sprite-br { background-image: url("../cburnett/b_rook.svg"); }
+.sprite-bb { background-image: url("../cburnett/b_bishop.svg"); }
+.sprite-bn { background-image: url("../cburnett/b_knight.svg"); }
+.sprite-bp { background-image: url("../cburnett/b_pawn.svg"); }
