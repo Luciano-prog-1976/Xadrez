@@ -1,0 +1,10 @@
+{
+  "labels": {
+    "needsDescription": "needs-description",
+    "needsTests": "needs-tests",
+    "ready": "ready-for-review",
+    "draft": "draft",
+    "ciFailed": "ci-failed",
+    "ciPending": "ci-pending"
+  }
+}
